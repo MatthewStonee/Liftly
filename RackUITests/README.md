@@ -23,6 +23,9 @@ membership in `LiftlyUnitTests`.
 - Workout Live Activity start, confirmed switching, stop, relaunch, empty days,
   cold/warm workout links, missing destinations, nine/ten-name overviews, and
   Notification Center overflow paging with native Dynamic Island screenshots.
+- Program Overview Live Activity controls on collapsed and expanded days,
+  unchanged expansion after activity taps, canceled/confirmed switching, empty
+  days, 44-point targets, and shared state with the workout-detail controls.
 
 ## What the tests assume
 
@@ -47,6 +50,10 @@ element: `program.row.<name>`, `workout.row.<name>`, `exercise.row.<name>`,
 `history.initialRetry`, `history.inlineRetry`, `editSet.weight`, and
 `workout.activity.exercise.<zero-based-position>`. Renaming or
 moving one of these breaks a test, so keep them on the element they name.
+Overview day controls use `programOverview.toggle.<workout-uuid>` and
+`programOverview.liveActivity.show/stop.<workout-uuid>` so repeated day names
+still identify separate controls. The detail-screen activity identifiers remain
+`workout.liveActivity.show` and `workout.liveActivity.stop`.
 
 ## Larger-text Live Activity scenario
 
@@ -66,6 +73,12 @@ On October 1, 2026, the shared Rack scheme ran **169 tests**
 168 passed with zero failures, and `testLiveActivityLargerTextSingleColumn`
 skipped as designed at the normal content size. The full run used the scheme's
 normal test settings through XcodeBuildMCP.
+
+Focused validation on October 16, 2026 passed 25 Live Activity unit tests and
+three UI scenarios covering the existing day-detail flow plus Overview
+start/stop, shared state, canceled/confirmed switching, and empty days.
+Normal and largest accessibility text layouts and accessibility labels were
+also inspected in the simulator; physical-device VoiceOver remains a manual check.
 
 ## Additional manual coverage
 

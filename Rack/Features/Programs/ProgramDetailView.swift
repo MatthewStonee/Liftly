@@ -32,7 +32,9 @@ struct ProgramDetailView: View {
                         addWorkoutButton
                     } else if detailMode == .overview {
                         GlassEffectContainer(spacing: 12) {
-                            ProgramOverviewView(workouts: visibleWorkouts)
+                            ProgramOverviewView(days: visibleWorkouts.map {
+                                ProgramOverviewDay(workout: $0, exercises: $0.sortedExercises)
+                            })
                         }
                     } else {
                         ReorderableForEach(

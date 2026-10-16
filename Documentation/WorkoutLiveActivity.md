@@ -5,7 +5,12 @@ mark exercises complete, create sessions, or change the active program.
 
 ## Use
 
-Open any workout day and choose **Show on Lock Screen**. The activity shows
+In a Program's **Overview**, tap the play icon beside a workout day's header to
+show it on the Lock Screen. The control stays available when the day is
+collapsed and changes to a stop icon while that day is showing. You can also
+open any workout day from **Days** and choose **Show on Lock Screen**.
+Empty days cannot start an activity, and Live Activities must be enabled for Liftly.
+The activity shows
 exercise names together whenever they fit. Tap its content to open that day in
 Programs. Previous and Next appear only when the day needs multiple pages.
 Choose **Stop Live Activity** to remove the card immediately. Showing another

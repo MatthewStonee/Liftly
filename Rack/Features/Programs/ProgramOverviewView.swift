@@ -5,14 +5,24 @@ enum ProgramDetailMode: String {
     case days
 }
 
+/// A workout day and its exercises in order. The parent passes the exercises in, like
+/// `WorkoutTemplateRow`, so the overview redraws when a day gains one.
+struct ProgramOverviewDay: Identifiable, Equatable {
+    let workout: WorkoutTemplate
+    let exercises: [PlannedExercise]
+
+    var id: UUID { workout.id }
+}
+
 struct ProgramOverviewView: View {
-    let workouts: [WorkoutTemplate]
+    let days: [ProgramOverviewDay]
 
     var body: some View {
         LazyVStack(spacing: 12) {
-            ForEach(Array(workouts.enumerated()), id: \.element.id) { index, workout in
+            ForEach(Array(days.enumerated()), id: \.element.id) { index, day in
                 ProgramOverviewDaySection(
-                    workout: workout,
+                    workout: day.workout,
+                    plannedExercises: day.exercises,
                     dayNumber: index + 1
                 )
             }
@@ -22,14 +32,17 @@ struct ProgramOverviewView: View {
 
 private struct ProgramOverviewDaySection: View {
     let workout: WorkoutTemplate
+    let plannedExercises: [PlannedExercise]
     let dayNumber: Int
     @Environment(DeletionCoordinator.self) private var deletionCoordinator: DeletionCoordinator?
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     @AppStorage private var isExpanded: Bool
     @AppStorage("weightUnit") private var weightUnit: WeightUnit = .lbs
 
-    init(workout: WorkoutTemplate, dayNumber: Int) {
+    init(workout: WorkoutTemplate, plannedExercises: [PlannedExercise], dayNumber: Int) {
         self.workout = workout
+        self.plannedExercises = plannedExercises
         self.dayNumber = dayNumber
         _isExpanded = AppStorage(
             wrappedValue: true,
@@ -38,24 +51,30 @@ private struct ProgramOverviewDaySection: View {
     }
 
     var body: some View {
-        let exercises = workout.sortedExercises.filter { deletionCoordinator?.isPending($0) != true }
+        let exercises = plannedExercises.filter { deletionCoordinator?.isPending($0) != true }
         let exerciseCountText = "\(exercises.count) \(exercises.count == 1 ? "exercise" : "exercises")"
 
         GlassCard(cornerRadius: 18, padding: 0) {
             VStack(alignment: .leading, spacing: 0) {
-                Button {
-                    withAnimation(.easeInOut(duration: 0.2)) {
-                        isExpanded.toggle()
+                HStack(spacing: 0) {
+                    Button {
+                        withAnimation(.easeInOut(duration: 0.2)) {
+                            isExpanded.toggle()
+                        }
+                    } label: {
+                        header(exerciseCountText: exerciseCountText)
                     }
-                } label: {
-                    header(exerciseCountText: exerciseCountText)
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Day \(dayNumber), \(workout.name)")
+                    .accessibilityValue(
+                        "\(exerciseCountText), \(isExpanded ? "expanded" : "collapsed")"
+                    )
+                    .accessibilityHint(isExpanded ? "Collapses this workout day" : "Expands this workout day")
+                    .accessibilityIdentifier("programOverview.toggle.\(workout.id.uuidString)")
+
+                    WorkoutActivityControl(workout: workout, plannedExercises: plannedExercises, presentation: .compact)
+                        .padding(.trailing, 14)
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Day \(dayNumber), \(workout.name)")
-                .accessibilityValue(
-                    "\(exerciseCountText), \(isExpanded ? "expanded" : "collapsed")"
-                )
-                .accessibilityHint(isExpanded ? "Collapses this workout day" : "Expands this workout day")
 
                 if isExpanded {
                     Divider()
@@ -103,14 +122,23 @@ private struct ProgramOverviewDaySection: View {
                     .foregroundStyle(.primary)
                     .multilineTextAlignment(.leading)
                     .fixedSize(horizontal: false, vertical: true)
+
+                if dynamicTypeSize.isAccessibilitySize {
+                    Text(exerciseCountText)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
 
             Spacer(minLength: 8)
 
             VStack(alignment: .trailing, spacing: 6) {
-                Text(exerciseCountText)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                if !dynamicTypeSize.isAccessibilitySize {
+                    Text(exerciseCountText)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
 
                 Image(systemName: "chevron.down")
                     .font(.caption.bold())

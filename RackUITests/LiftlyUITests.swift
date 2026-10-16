@@ -253,6 +253,133 @@ final class LiftlyUITests: XCTestCase {
         XCTAssertFalse(show.isEnabled)
     }
 
+    private func overviewDayToggle(_ suffix: String) -> XCUIElement {
+        app.buttons["programOverview.toggle.00000000-0000-0000-0000-000000000\(suffix)"]
+    }
+
+    private func overviewActivity(_ action: String, day suffix: String) -> XCUIElement {
+        app.buttons["programOverview.liveActivity.\(action).00000000-0000-0000-0000-000000000\(suffix)"]
+    }
+
+    private func openLiveActivityOverview() {
+        app.open(URL(string: "liftly://workout/00000000-0000-0000-0000-000000000001")!)
+        let detailControl = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "workout.liveActivity.")).firstMatch
+        XCTAssertTrue(detailControl.waitForExistence(timeout: 10))
+        app.navigationBars["Push Day"].buttons.element(boundBy: 0).tap()
+        XCTAssertTrue(app.navigationBars["UI Live Activity"].waitForExistence(timeout: 5))
+        app.segmentedControls.buttons["Overview"].tap()
+
+        // Expansion is a saved preference keyed by the fixture's stable day IDs.
+        // Collapse the first three days so this test never depends on a prior run.
+        for suffix in ["001", "002", "003"] {
+            let toggle = overviewDayToggle(suffix)
+            XCTAssertTrue(toggle.waitForExistence(timeout: 5))
+            for _ in 0..<6 where !toggle.isHittable { app.scrollViews.firstMatch.swipeUp() }
+            XCTAssertTrue(toggle.isHittable)
+            if (toggle.value as? String)?.contains("expanded") == true { toggle.tap() }
+            XCTAssertTrue((toggle.value as? String)?.contains("collapsed") == true)
+        }
+    }
+
+    func testOverviewLiveActivityStartStopAndDetailStayInSync() {
+        launch("liveActivity")
+        clearRunningWorkoutReference()
+        openLiveActivityOverview()
+
+        let toggle = overviewDayToggle("001")
+        let show = overviewActivity("show", day: "001")
+        let stop = overviewActivity("stop", day: "001")
+        XCTAssertTrue(show.waitForExistence(timeout: 5))
+        XCTAssertTrue(show.isEnabled)
+        XCTAssertEqual(show.label, "Show Push Day on Lock Screen")
+        XCTAssertGreaterThanOrEqual(show.frame.width, 44)
+        XCTAssertGreaterThanOrEqual(show.frame.height, 44)
+        let collapsedValue = toggle.value as? String
+        show.tap()
+        XCTAssertTrue(stop.waitForExistence(timeout: 10))
+        XCTAssertEqual(stop.label, "Stop Live Activity for Push Day")
+        XCTAssertEqual(toggle.value as? String, collapsedValue)
+        stop.tap()
+        XCTAssertTrue(show.waitForExistence(timeout: 10))
+        XCTAssertEqual(toggle.value as? String, collapsedValue)
+
+        toggle.tap()
+        let expandedValue = toggle.value as? String
+        XCTAssertTrue(expandedValue?.contains("expanded") == true)
+        show.tap()
+        XCTAssertTrue(stop.waitForExistence(timeout: 10))
+        XCTAssertEqual(toggle.value as? String, expandedValue)
+
+        app.segmentedControls.buttons["Days"].tap()
+        app.descendants(matching: .any)["workout.row.Push Day"].tap()
+        let detailStop = app.buttons["workout.liveActivity.stop"]
+        let detailShow = app.buttons["workout.liveActivity.show"]
+        XCTAssertTrue(detailStop.waitForExistence(timeout: 10))
+        detailStop.tap()
+        XCTAssertTrue(detailShow.waitForExistence(timeout: 10))
+        detailShow.tap()
+        XCTAssertTrue(detailStop.waitForExistence(timeout: 10))
+        app.navigationBars["Push Day"].buttons.element(boundBy: 0).tap()
+        app.segmentedControls.buttons["Overview"].tap()
+        XCTAssertTrue(stop.waitForExistence(timeout: 10))
+        XCTAssertEqual(toggle.value as? String, expandedValue)
+        let screenshot = XCTAttachment(screenshot: app.screenshot())
+        screenshot.name = "Program Overview with running Live Activity"
+        screenshot.lifetime = .keepAlways
+        add(screenshot)
+        stop.tap()
+        XCTAssertTrue(show.waitForExistence(timeout: 10))
+    }
+
+    func testOverviewLiveActivitySwitchAndEmptyDay() {
+        launch("liveActivity")
+        clearRunningWorkoutReference()
+        openLiveActivityOverview()
+
+        let firstToggle = overviewDayToggle("001")
+        let otherToggle = overviewDayToggle("002")
+        let firstValue = firstToggle.value as? String
+        let otherValue = otherToggle.value as? String
+        let firstShow = overviewActivity("show", day: "001")
+        let firstStop = overviewActivity("stop", day: "001")
+        let otherShow = overviewActivity("show", day: "002")
+        let otherStop = overviewActivity("stop", day: "002")
+        firstShow.tap()
+        XCTAssertTrue(firstStop.waitForExistence(timeout: 10))
+        otherShow.tap()
+        let switchDay = app.buttons["Show Other Day"]
+        XCTAssertTrue(switchDay.waitForExistence(timeout: 5))
+        if app.buttons["Cancel"].exists {
+            app.buttons["Cancel"].tap()
+        } else {
+            // iOS 27 anchors the compact control's confirmation in a popover,
+            // which omits Cancel and dismisses when tapping outside instead.
+            let dismissRegion = app.otherElements["PopoverDismissRegion"]
+            XCTAssertTrue(dismissRegion.exists)
+            dismissRegion.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.1)).tap()
+        }
+        XCTAssertTrue(firstStop.exists)
+        XCTAssertTrue(otherShow.isEnabled)
+        XCTAssertEqual(otherToggle.value as? String, otherValue)
+
+        otherShow.tap()
+        XCTAssertTrue(switchDay.waitForExistence(timeout: 5))
+        switchDay.tap()
+        XCTAssertTrue(otherStop.waitForExistence(timeout: 10))
+        XCTAssertTrue(firstShow.exists)
+        XCTAssertEqual(firstToggle.value as? String, firstValue)
+        XCTAssertEqual(otherToggle.value as? String, otherValue)
+        otherStop.tap()
+        XCTAssertTrue(otherShow.waitForExistence(timeout: 10))
+
+        let emptyShow = overviewActivity("show", day: "003")
+        XCTAssertTrue(emptyShow.exists)
+        XCTAssertFalse(emptyShow.isEnabled)
+        overviewDayToggle("003").tap()
+        XCTAssertTrue(app.staticTexts["No exercises yet"].exists)
+        XCTAssertFalse(emptyShow.isEnabled)
+    }
+
     func testWorkoutLinksColdLaunchAndMissingDay() {
         launch("liveActivity")
         clearRunningWorkoutReference()
