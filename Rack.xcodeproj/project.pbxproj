@@ -8,7 +8,12 @@
 
 /* Begin PBXBuildFile section */
 		34B0A5FA305C612100EE0FCF /* ProgramCommandTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 34B0A5F5305C612100EE0FCF /* ProgramCommandTests.swift */; };
-		34B0A5FB305C612100EE0FCF /* P2RegressionTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 34B0A5F3305C612100EE0FCF /* P2RegressionTests.swift */; };
+		34B0A5FB305C612100EE0FCF /* DeletionCoordinatorTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 34B0A5F3305C612100EE0FCF /* DeletionCoordinatorTests.swift */; };
+		A6D674CFC24249729F9189CB /* ExerciseHistoryViewModelTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 06402EE75E284053B26D45C3 /* ExerciseHistoryViewModelTests.swift */; };
+		DFD8690C17FB4052804A1D8E /* LargeStoreBenchmarkTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D72777F4F086416B9B657472 /* LargeStoreBenchmarkTests.swift */; };
+		6EE2452850F34D5C93F3B0B8 /* ExerciseProgressChartTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0FC63ECB65334092BAB47D03 /* ExerciseProgressChartTests.swift */; };
+		B0E3BDE35182486BBA1CE990 /* WorkoutActivityTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0E70BD49883744D49FAA05C5 /* WorkoutActivityTests.swift */; };
+		D967AAC661CF41C99EEAB03A /* ProgressOverviewViewModelTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = CC597BEB6E954FA48D100F6F /* ProgressOverviewViewModelTests.swift */; };
 		34B0A5FC305C612100EE0FCF /* AppDataStoreTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 34B0A5F2305C612100EE0FCF /* AppDataStoreTests.swift */; };
 		34B0A5FD305C612100EE0FCF /* WeightInputTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 34B0A5F8305C612100EE0FCF /* WeightInputTests.swift */; };
 		34B0A5FE305C612100EE0FCF /* ProgressViewModelCommandTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 34B0A5F6305C612100EE0FCF /* ProgressViewModelCommandTests.swift */; };
@@ -60,7 +65,12 @@
 		343880F530617C2A002D190A /* RackUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = RackUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		34B0A5E9305C5CA200EE0FCF /* LiftlyUnitTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = LiftlyUnitTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		34B0A5F2305C612100EE0FCF /* AppDataStoreTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppDataStoreTests.swift; sourceTree = "<group>"; };
-		34B0A5F3305C612100EE0FCF /* P2RegressionTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = P2RegressionTests.swift; sourceTree = "<group>"; };
+		34B0A5F3305C612100EE0FCF /* DeletionCoordinatorTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeletionCoordinatorTests.swift; sourceTree = "<group>"; };
+		06402EE75E284053B26D45C3 /* ExerciseHistoryViewModelTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ExerciseHistoryViewModelTests.swift; sourceTree = "<group>"; };
+		D72777F4F086416B9B657472 /* LargeStoreBenchmarkTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LargeStoreBenchmarkTests.swift; sourceTree = "<group>"; };
+		0FC63ECB65334092BAB47D03 /* ExerciseProgressChartTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ExerciseProgressChartTests.swift; sourceTree = "<group>"; };
+		0E70BD49883744D49FAA05C5 /* WorkoutActivityTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkoutActivityTests.swift; sourceTree = "<group>"; };
+		CC597BEB6E954FA48D100F6F /* ProgressOverviewViewModelTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProgressOverviewViewModelTests.swift; sourceTree = "<group>"; };
 		34B0A5F4305C612100EE0FCF /* PersistenceCommandRunnerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PersistenceCommandRunnerTests.swift; sourceTree = "<group>"; };
 		34B0A5F5305C612100EE0FCF /* ProgramCommandTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProgramCommandTests.swift; sourceTree = "<group>"; };
 		34B0A5F6305C612100EE0FCF /* ProgressViewModelCommandTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProgressViewModelCommandTests.swift; sourceTree = "<group>"; };
@@ -174,7 +184,12 @@
 			isa = PBXGroup;
 			children = (
 				34B0A5F2305C612100EE0FCF /* AppDataStoreTests.swift */,
-				34B0A5F3305C612100EE0FCF /* P2RegressionTests.swift */,
+				34B0A5F3305C612100EE0FCF /* DeletionCoordinatorTests.swift */,
+				06402EE75E284053B26D45C3 /* ExerciseHistoryViewModelTests.swift */,
+				D72777F4F086416B9B657472 /* LargeStoreBenchmarkTests.swift */,
+				0FC63ECB65334092BAB47D03 /* ExerciseProgressChartTests.swift */,
+				0E70BD49883744D49FAA05C5 /* WorkoutActivityTests.swift */,
+				CC597BEB6E954FA48D100F6F /* ProgressOverviewViewModelTests.swift */,
 				34B0A5F4305C612100EE0FCF /* PersistenceCommandRunnerTests.swift */,
 				34B0A5F5305C612100EE0FCF /* ProgramCommandTests.swift */,
 				34B0A5F6305C612100EE0FCF /* ProgressViewModelCommandTests.swift */,
@@ -372,7 +387,12 @@
 			buildActionMask = 2147483647;
 			files = (
 				34B0A5FA305C612100EE0FCF /* ProgramCommandTests.swift in Sources */,
-				34B0A5FB305C612100EE0FCF /* P2RegressionTests.swift in Sources */,
+				34B0A5FB305C612100EE0FCF /* DeletionCoordinatorTests.swift in Sources */,
+				A6D674CFC24249729F9189CB /* ExerciseHistoryViewModelTests.swift in Sources */,
+				DFD8690C17FB4052804A1D8E /* LargeStoreBenchmarkTests.swift in Sources */,
+				6EE2452850F34D5C93F3B0B8 /* ExerciseProgressChartTests.swift in Sources */,
+				B0E3BDE35182486BBA1CE990 /* WorkoutActivityTests.swift in Sources */,
+				D967AAC661CF41C99EEAB03A /* ProgressOverviewViewModelTests.swift in Sources */,
 				34B0A5FC305C612100EE0FCF /* AppDataStoreTests.swift in Sources */,
 				34B0A5FD305C612100EE0FCF /* WeightInputTests.swift in Sources */,
 				34B0A5FE305C612100EE0FCF /* ProgressViewModelCommandTests.swift in Sources */,

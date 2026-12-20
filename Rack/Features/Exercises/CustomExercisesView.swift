@@ -11,6 +11,7 @@ struct CustomExercisesView: View {
     @State private var viewModel = CustomExercisesViewModel()
     @State private var exerciseToEdit: Exercise?
     @State private var showingCreate = false
+    @State private var usageRevision = UUID()
 
     var body: some View {
         let customExercises = viewModel.customExercises(exercises, hiding: deletionCoordinator)
@@ -57,11 +58,10 @@ struct CustomExercisesView: View {
         .sheet(item: $exerciseToEdit) { exercise in
             CreateExerciseView(existingExercise: exercise).deletionUndoToast(deletionCoordinator)
         }
-        .onAppear { refreshUsage() }
-        .onChange(of: customExercises.map(\.id)) { _, _ in refreshUsage() }
-        // Saves elsewhere and iCloud imports can change what's in use.
-        .onReceive(StoreChanges.savesAndImports) { _ in
-            refreshUsage()
+        .onChange(of: customExercises.map(\.id)) { usageRevision = UUID() }
+        .onReceive(StoreChanges.savesAndImports) { _ in usageRevision = UUID() }
+        .task(id: usageRevision) {
+            await viewModel.refreshUsage(for: customExercises, context: context)
         }
     }
 
@@ -108,12 +108,5 @@ struct CustomExercisesView: View {
             }
             .disabled(!canDelete)
         }
-    }
-
-    private func refreshUsage() {
-        viewModel.refreshUsage(
-            for: viewModel.customExercises(exercises, hiding: deletionCoordinator),
-            context: context
-        )
     }
 }

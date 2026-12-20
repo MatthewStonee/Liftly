@@ -4,7 +4,7 @@ import OSLog
 import SwiftData
 
 /// How much a custom exercise is used, which decides whether it can be deleted.
-struct ExerciseUsage: Equatable {
+nonisolated struct ExerciseUsage: Equatable, Sendable {
     var setCount = 0
     var plannedCount = 0
     /// Workout days that plan the exercise. A day can plan it more than once.
@@ -39,31 +39,56 @@ final class CustomExercisesViewModel {
         exercises.filter { !ExerciseLibrary.isLibraryExercise($0) && coordinator?.isPending($0) != true }
     }
 
-    func refreshUsage(for exercises: [Exercise], context: ModelContext) {
-        var usage: [UUID: ExerciseUsage] = [:]
-        for exercise in exercises {
-            do {
-                usage[exercise.id] = try Self.usage(ofExerciseWithID: exercise.id, in: context)
-            } catch {
-                Self.logger.error("Failed to count an exercise's uses: \(String(describing: error), privacy: .public)")
-            }
+    /// SwiftUI cancels superseded refreshes when the list changes or a save arrives.
+    func refreshUsage(for exercises: [Exercise], context: ModelContext) async {
+        let ids = Set(exercises.map(\.id))
+        usageByExerciseID = [:]
+        guard !ids.isEmpty else { return }
+        do {
+            let usage = try await Self.loadUsage(for: ids, in: context.container)
+            guard !Task.isCancelled else { return }
+            usageByExerciseID = usage
+        } catch {
+            guard !Task.isCancelled else { return }
+            Self.logger.error("Failed to count exercise uses: \(String(describing: error), privacy: .public)")
         }
-        usageByExerciseID = usage
     }
 
-    /// Counts sets with `fetchCount`, so showing usage never loads an exercise's history.
-    static func usage(ofExerciseWithID exerciseID: UUID, in context: ModelContext) throws -> ExerciseUsage {
-        let setCount = try context.fetchCount(FetchDescriptor<LoggedSet>(
-            predicate: #Predicate<LoggedSet> { $0.exercise?.id == exerciseID }
-        ))
-        let planned = try context.fetch(FetchDescriptor<PlannedExercise>(
-            predicate: #Predicate<PlannedExercise> { $0.exercise?.id == exerciseID }
-        ))
-        return ExerciseUsage(
-            setCount: setCount,
-            plannedCount: planned.count,
-            workoutCount: Set(planned.compactMap { $0.workoutTemplate?.id }).count
-        )
+    /// Count only the requested exercises, in bounded batches off the main actor.
+    /// Multiple plans on one workout day count separately but share one day.
+    @concurrent
+    private static func loadUsage(for ids: Set<UUID>, in container: ModelContainer) async throws -> [UUID: ExerciseUsage] {
+        let context = ModelContext(container)
+        let exerciseIDs = Array(ids)
+        var usage = Dictionary(uniqueKeysWithValues: ids.map { ($0, ExerciseUsage()) })
+        var days: [UUID: Set<UUID>] = [:]
+        let sets = FetchDescriptor<LoggedSet>(predicate: #Predicate { item in
+            if let exercise = item.exercise { exerciseIDs.contains(exercise.id) } else { false }
+        })
+        try context.enumerate(sets, batchSize: 500) { set in
+            try Task.checkCancellation()
+            if let id = set.exercise?.id { usage[id]?.setCount += 1 }
+        }
+        let plans = FetchDescriptor<PlannedExercise>(predicate: #Predicate { item in
+            if let exercise = item.exercise { exerciseIDs.contains(exercise.id) } else { false }
+        })
+        try context.enumerate(plans, batchSize: 500) { plan in
+            try Task.checkCancellation()
+            guard let id = plan.exercise?.id else { return }
+            usage[id]?.plannedCount += 1
+            if let day = plan.workoutTemplate?.id, days[id, default: []].insert(day).inserted {
+                usage[id]?.workoutCount += 1
+            }
+        }
+        return usage
+    }
+
+    /// Always recheck the writing context, including changes in this same batch.
+    private static func isUnused(_ id: UUID, in context: ModelContext) throws -> Bool {
+        let sets = FetchDescriptor<LoggedSet>(predicate: #Predicate { $0.exercise?.id == id })
+        guard try context.fetchCount(sets) == 0 else { return false }
+        let plans = FetchDescriptor<PlannedExercise>(predicate: #Predicate { $0.exercise?.id == id })
+        return try context.fetchCount(plans) == 0
     }
 
     /// Deletes the exercises that are still custom and unused when the Undo window ends.
@@ -72,7 +97,7 @@ final class CustomExercisesViewModel {
     static func deleteExercisesInCommand(_ exercises: [Exercise], context: ModelContext) throws {
         for exercise in exercises where !exercise.isDeleted {
             guard !ExerciseLibrary.isLibraryExercise(exercise),
-                  try usage(ofExerciseWithID: exercise.id, in: context).isUnused else {
+                  try isUnused(exercise.id, in: context) else {
                 logger.notice("Kept an exercise that is in the library or now in use.")
                 continue
             }
