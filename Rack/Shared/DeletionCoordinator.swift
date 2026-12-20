@@ -14,13 +14,15 @@ final class DeletionCoordinator {
         case workout(UUID, programID: UUID?)
         case planned(UUID, workoutID: UUID?, programID: UUID?)
         case loggedSet(UUID, exerciseID: UUID?)
+        /// A custom exercise. Its commit deletes it only if it's still unused then.
+        case exercise(UUID)
 
         enum Key: Hashable {
-            case program(UUID), workout(UUID), planned(UUID), loggedSet(UUID)
+            case program(UUID), workout(UUID), planned(UUID), loggedSet(UUID), exercise(UUID)
         }
 
         enum Kind: Hashable {
-            case program, workout, planned, loggedSet
+            case program, workout, planned, loggedSet, exercise
 
             func deletedMessage(count: Int) -> String {
                 switch self {
@@ -28,6 +30,7 @@ final class DeletionCoordinator {
                 case .workout: return count == 1 ? "Workout day deleted" : "\(count) workout days deleted"
                 case .planned: return count == 1 ? "Exercise removed" : "\(count) exercises removed"
                 case .loggedSet: return count == 1 ? "Set deleted" : "\(count) sets deleted"
+                case .exercise: return count == 1 ? "Exercise deleted" : "\(count) exercises deleted"
                 }
             }
         }
@@ -38,6 +41,7 @@ final class DeletionCoordinator {
             case .workout(let id, _): return .workout(id)
             case .planned(let id, _, _): return .planned(id)
             case .loggedSet(let id, _): return .loggedSet(id)
+            case .exercise(let id): return .exercise(id)
             }
         }
 
@@ -47,6 +51,7 @@ final class DeletionCoordinator {
             case .workout: return .workout
             case .planned: return .planned
             case .loggedSet: return .loggedSet
+            case .exercise: return .exercise
             }
         }
     }
@@ -69,7 +74,7 @@ final class DeletionCoordinator {
     @ObservationIgnored private var remaining: TimeInterval
 
     enum FetchKind: Equatable {
-        case requestedPrograms, requestedWorkouts, requestedPlanned, requestedLoggedSets
+        case requestedPrograms, requestedWorkouts, requestedPlanned, requestedLoggedSets, requestedExercises
         case workoutSiblings, plannedSiblings
     }
 
@@ -131,6 +136,13 @@ final class DeletionCoordinator {
         enqueue(.loggedSet(set.id, exerciseID: set.exercise?.id))
     }
 
+    /// Offer this only for an unused custom exercise. The commit checks again and keeps an
+    /// exercise that gained a set or a plan during the Undo window.
+    func request(_ exercise: Exercise) {
+        guard !exercise.isDeleted else { return }
+        enqueue(.exercise(exercise.id))
+    }
+
     func isPending(_ program: Program) -> Bool {
         pending.contains(.program(program.id))
     }
@@ -158,6 +170,10 @@ final class DeletionCoordinator {
 
     func isPending(_ set: LoggedSet) -> Bool {
         pending.contains { $0.key == .loggedSet(set.id) }
+    }
+
+    func isPending(_ exercise: Exercise) -> Bool {
+        pending.contains(.exercise(exercise.id))
     }
 
     func pendingLoggedSetIDs(for exerciseID: UUID) -> Set<UUID> {
@@ -315,6 +331,7 @@ final class DeletionCoordinator {
         let workoutIDs = Set(batch.compactMap { if case .workout(let id, _) = $0 { return id }; return nil })
         let plannedIDs = Set(batch.compactMap { if case .planned(let id, _, _) = $0 { return id }; return nil })
         let setIDs = Set(batch.compactMap { if case .loggedSet(let id, _) = $0 { return id }; return nil })
+        let exerciseIDs = Set(batch.compactMap { if case .exercise(let id) = $0 { return id }; return nil })
 
         var programs: [Program] = []
         if !programIDs.isEmpty {
@@ -346,6 +363,14 @@ final class DeletionCoordinator {
             onFetch(.requestedLoggedSets)
             loggedSets = try context.fetch(FetchDescriptor<LoggedSet>(
                 predicate: #Predicate<LoggedSet> { ids.contains($0.id) }
+            ))
+        }
+        var exercises: [Exercise] = []
+        if !exerciseIDs.isEmpty {
+            let ids = Array(exerciseIDs)
+            onFetch(.requestedExercises)
+            exercises = try context.fetch(FetchDescriptor<Exercise>(
+                predicate: #Predicate<Exercise> { ids.contains($0.id) }
             ))
         }
 
@@ -380,7 +405,9 @@ final class DeletionCoordinator {
         let changedExerciseIDs = try ProgressViewModel.deleteSetsInCommand(loggedSets, context: context)
         for item in deletedPlanned { item.workoutTemplate = nil; context.delete(item) }
         for item in deletedWorkouts { item.program = nil; context.delete(item) }
+        try ProgramActivation.replaceDeletedActive(programs, in: context)
         for item in programs { context.delete(item) }
+        try CustomExercisesViewModel.deleteExercisesInCommand(exercises, context: context)
 
         for programID in affectedPrograms {
             SiblingOrder.normalize(workoutSiblings.filter {

@@ -181,6 +181,31 @@ enum ExerciseLibrary {
         name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
     }
 
+    /// Whether `exercise` is one of the library's entries rather than one someone created.
+    /// Startup maintenance restores and renames library exercises, so only custom ones can
+    /// be edited or deleted.
+    nonisolated static func isLibraryExercise(_ exercise: Exercise) -> Bool {
+        seedIdentities.contains(ExerciseIdentity(exercise: exercise))
+    }
+
+    /// The exercises a picker lists, in the given order, with one copy of each library
+    /// entry. After a reinstall, iCloud delivers the older library once this launch's
+    /// maintenance has already run; until the next launch merges the copies, only the one
+    /// `reconcile` keeps is listed. Custom exercises are listed as they are, since
+    /// maintenance never merges them.
+    nonisolated static func pickerExercises(_ exercises: [Exercise]) -> [Exercise] {
+        let copiesByIdentity = Dictionary(grouping: exercises) { ExerciseIdentity(exercise: $0) }
+            .filter { seedIdentities.contains($0.key) && $0.value.count > 1 }
+        guard !copiesByIdentity.isEmpty else { return exercises }
+
+        var mergingIDs = Set<UUID>()
+        for copies in copiesByIdentity.values {
+            let kept = canonicalExercise(from: copies)
+            mergingIDs.formUnion(copies.map(\.id).filter { $0 != kept.id })
+        }
+        return exercises.filter { !mergingIDs.contains($0.id) }
+    }
+
     /// The copy every device keeps: the oldest, then the smallest ID. Both come from the
     /// synced records, so devices agree however much each has synced. Choosing by this
     /// device's reference counts could let a partly synced device keep its own copy and
@@ -197,25 +222,9 @@ enum ExerciseLibrary {
     private nonisolated static func recalculatePersonalRecords(for exercise: Exercise, loggedSets: [LoggedSet]) -> Bool {
         let exerciseSets = loggedSets.filter { $0.exercise?.id == exercise.id }
         var didChange = false
-
-        let groupedByReps = Dictionary(grouping: exerciseSets) { $0.reps }
-        for sets in groupedByReps.values {
-            let best = sets.reduce(nil as LoggedSet?) { currentBest, candidate in
-                guard candidate.weight > 0 else { return currentBest }
-                guard let currentBest else { return candidate }
-                return isPreferredPersonalRecordCandidate(candidate, over: currentBest)
-                    ? candidate
-                    : currentBest
-            }
-
-            for set in sets {
-                let shouldBePersonalRecord = set.id == best?.id
-                guard set.isPersonalRecord != shouldBePersonalRecord else { continue }
-                set.isPersonalRecord = shouldBePersonalRecord
-                didChange = true
-            }
+        for sets in Dictionary(grouping: exerciseSets, by: \.reps).values {
+            if markPersonalRecord(in: sets) { didChange = true }
         }
-
         return didChange
     }
 
@@ -238,6 +247,8 @@ enum ExerciseLibrary {
             self.init(name: exercise.name, muscleGroup: exercise.muscleGroup, equipment: exercise.equipment)
         }
     }
+
+    private nonisolated static let seedIdentities = Set(seed.map(ExerciseIdentity.init(entry:)))
 
     nonisolated static let seed: [(name: String, muscleGroup: MuscleGroup, equipment: Equipment)] = [
         // MARK: Chest

@@ -1,5 +1,6 @@
 import SwiftUI
 import SwiftData
+import Combine
 
 struct AppRootView: View {
     let dataStore: AppDataStore
@@ -34,8 +35,14 @@ struct AppRootView: View {
     }
 }
 
+extension EnvironmentValues {
+    /// Whether this launch opened the local-only store, so changes aren't syncing to iCloud.
+    @Entry var isCloudSyncUnavailable = false
+}
+
 private struct LoadedAppView: View {
     let container: ModelContainer
+    let isCloudSyncUnavailable: Bool
     let workoutLink: UUID?
     let onWorkoutLinkHandled: () -> Void
     /// The Undo window without VoiceOver.
@@ -46,10 +53,12 @@ private struct LoadedAppView: View {
     @State private var alertCenter: PersistenceAlertCenter
     @State private var deletionCoordinator: DeletionCoordinator
     @State private var showingSyncNotice: Bool
+    @State private var repairs: PersonalRecordBackfillActor?
     @State private var activityCoordinator = WorkoutActivityCoordinator.shared
 
     init(container: ModelContainer, isCloudSyncUnavailable: Bool, workoutLink: UUID?, onWorkoutLinkHandled: @escaping () -> Void) {
         self.container = container
+        self.isCloudSyncUnavailable = isCloudSyncUnavailable
         self.workoutLink = workoutLink
         self.onWorkoutLinkHandled = onWorkoutLinkHandled
         let center = PersistenceAlertCenter()
@@ -74,6 +83,8 @@ private struct LoadedAppView: View {
             .environment(alertCenter)
             .environment(deletionCoordinator)
             .environment(activityCoordinator)
+            // Settings keeps saying so after the notice below hides.
+            .environment(\.isCloudSyncUnavailable, isCloudSyncUnavailable)
             .deletionUndoToast(deletionCoordinator)
             .overlay(alignment: .top) {
                 if showingSyncNotice {
@@ -112,7 +123,19 @@ private struct LoadedAppView: View {
                 #if DEBUG
                 guard DebugUITestFixture.current == nil else { return }
                 #endif
-                await AppDataStore.performStartupMaintenance(container: container)
+                // SwiftData chooses the model executor's queue at construction.
+                let actor = await Task.detached(priority: .utility) { [container] in
+                    PersonalRecordBackfillActor(modelContainer: container)
+                }.value
+                repairs = actor
+                await AppDataStore.performStartupMaintenance(container: container, repairs: actor)
+            }
+            // Coalesce a burst of iCloud imports. The same actor serializes repair
+            // passes, and a pass that finds no changes never triggers another save.
+            .onReceive(NotificationCenter.default.publisher(for: .persistentStoreRemoteChange)
+                .debounce(for: .milliseconds(500), scheduler: DispatchQueue.main)) { _ in
+                guard let repairs else { return }
+                Task { await AppDataStore.repairAfterImport(repairs) }
             }
             .task {
                 guard showingSyncNotice else { return }
@@ -188,7 +211,7 @@ private struct CloudSyncUnavailableNotice: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text("iCloud Sync Unavailable")
                     .font(.subheadline.bold())
-                Text("Changes are saved on this iPhone for this launch.")
+                Text("Sync is off until you reopen Liftly. Your changes are saved on this iPhone.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }

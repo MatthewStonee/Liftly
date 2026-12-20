@@ -92,6 +92,52 @@ struct ProgramCommandTests {
         #expect(sections.others.map(\.name) == ["Second", "First"])
     }
 
+    @Test func replacementCreatedDuringUndoBecomesActiveOnlyOnCommit() throws {
+        let original = try Fixtures.savedProgram(in: context, isActive: true)
+        let batch = DeletionCoordinator(context: context, alertCenter: PersistenceAlertCenter())
+        batch.request(original)
+        let replacement = try ProgramsViewModel().createProgram(name: "New", description: "", context: context).get()
+        #expect(!replacement.isActive)
+        batch.commitPendingNow()
+        #expect(try TestStore.savedModels(Program.self, in: container).filter(\.isActive).map(\.id) == [replacement.id])
+    }
+
+    @Test func undoAndFailedDeleteKeepOriginalActivation() throws {
+        let original = try Fixtures.savedProgram(in: context, isActive: true)
+        let batch = DeletionCoordinator(context: context, alertCenter: PersistenceAlertCenter(), commandRunner: saves.runner)
+        batch.request(original)
+        let replacement = try ProgramsViewModel().createProgram(name: "New", description: "", context: context).get()
+        batch.undo()
+        #expect(original.isActive && !replacement.isActive)
+        batch.request(original)
+        batch.commitPendingNow()
+        #expect(original.isActive && !replacement.isActive)
+        #expect(try TestStore.savedModels(Program.self, in: container).filter(\.isActive).map(\.id) == [original.id])
+    }
+
+    @Test func activationDuringUndoWinsOverNewestProgram() throws {
+        let original = try Fixtures.savedProgram(in: context, isActive: true)
+        let chosen = try Fixtures.savedProgram(in: context, name: "Chosen")
+        let batch = DeletionCoordinator(context: context, alertCenter: PersistenceAlertCenter())
+        batch.request(original)
+        let replacement = try ProgramsViewModel().createProgram(name: "New", description: "", context: context).get()
+        try ProgramsViewModel().setActive(chosen, context: context).get()
+        batch.commitPendingNow()
+        #expect(chosen.isActive && !replacement.isActive)
+    }
+
+    @Test func activationConflictHasStableWinnerRegardlessOfQueryOrder() async throws {
+        let first = try Fixtures.savedProgram(in: context, name: "A", isActive: true)
+        let second = try Fixtures.savedProgram(in: context, name: "B", isActive: true)
+        first.createdAt = second.createdAt
+        try context.save()
+        let expected = [first, second].min { $0.id.uuidString < $1.id.uuidString }!
+        #expect(ProgramListSections(programs: [first, second]).active == expected)
+        #expect(ProgramActivation.selected(in: [second, first]) == expected)
+        await AppDataStore.repairAfterImport(PersonalRecordBackfillActor(modelContainer: container))
+        #expect(try TestStore.savedModels(Program.self, in: container).filter(\.isActive).map(\.id) == [expected.id])
+    }
+
     @Test func failedProgramEditRestoresTheProgram() throws {
         let program = try Fixtures.savedProgram(in: context, name: "Strength")
         let viewModel = ProgramsViewModel(commandRunner: saves.runner)
@@ -328,6 +374,68 @@ struct ProgramCommandTests {
 
         #expect(exercise.name == "Zercher Squat")
         #expect(try TestStore.savedModels(Exercise.self, in: container).count == 1)
+    }
+
+    @Test func duplicateExerciseNamesAreRejectedBeforeSaving() throws {
+        let viewModel = CreateExerciseViewModel(commandRunner: saves.runner)
+        saves.isFailing = false
+        let existing = try Fixtures.savedExercise(in: context, name: "Zercher Squat")
+
+        // Case and surrounding spaces don't make a name different, whatever the equipment.
+        let duplicate = viewModel.createExercise(
+            name: " zercher squat ", muscleGroup: .quads, equipment: .dumbbell, context: context
+        )
+
+        #expect(duplicate.failure == .invalidInput)
+        #expect(saves.saveAttempts == 0)
+        #expect(!context.hasChanges)
+        #expect(try TestStore.savedModels(Exercise.self, in: container).map(\.id) == [existing.id])
+        #expect(viewModel.isDuplicateName("ZERCHER SQUAT", among: [existing]))
+        #expect(!viewModel.isDuplicateName("Zercher Squat", among: [existing], excluding: existing.id))
+    }
+
+    @Test func customExerciseEditsAreValidatedAndRollBackOnFailure() throws {
+        let viewModel = CreateExerciseViewModel(commandRunner: saves.runner)
+        let custom = try Fixtures.savedExercise(in: context, name: "Zercher Sqaut")
+        _ = try Fixtures.savedExercise(in: context, name: "Landmine Press")
+
+        let failed = viewModel.updateExercise(
+            custom, name: "Zercher Squat", muscleGroup: .quads, equipment: .barbell, context: context
+        )
+        #expect(failed.isRolledBackSaveFailure)
+        #expect(custom.name == "Zercher Sqaut")
+        #expect(custom.muscleGroup == .chest)
+
+        saves.isFailing = false
+        #expect(viewModel.updateExercise(
+            custom, name: "  ", muscleGroup: .quads, equipment: .barbell, context: context
+        ).failure == .invalidInput)
+        #expect(viewModel.updateExercise(
+            custom, name: " landmine press", muscleGroup: .quads, equipment: .barbell, context: context
+        ).failure == .invalidInput)
+
+        try viewModel.updateExercise(
+            custom, name: " Zercher Squat ", muscleGroup: .quads, equipment: .barbell, context: context
+        ).get()
+
+        let saved = try #require(try TestStore.savedModels(Exercise.self, in: container).first { $0.id == custom.id })
+        #expect(saved.name == "Zercher Squat")
+        #expect(saved.muscleGroup == .quads)
+        #expect(saved.equipment == .barbell)
+    }
+
+    @Test func libraryExercisesCantBeEdited() throws {
+        saves.isFailing = false
+        let viewModel = CreateExerciseViewModel(commandRunner: saves.runner)
+        let library = try Fixtures.savedExercise(in: context) // Bench Press, a library entry.
+
+        let result = viewModel.updateExercise(
+            library, name: "Flat Bench", muscleGroup: .chest, equipment: .barbell, context: context
+        )
+
+        #expect(result.failure == .invalidInput)
+        #expect(saves.saveAttempts == 0)
+        #expect(library.name == "Bench Press")
     }
 
     // MARK: Helpers

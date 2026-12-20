@@ -179,12 +179,15 @@ struct PlannedExerciseRow: View {
             }
 
             HStack(spacing: 8) {
-                SetRepsBadge(value: "\(planned.sets)", label: "sets")
+                SetRepsBadge(value: "\(planned.sets)", label: planned.sets == 1 ? "set" : "sets")
                 SetRepsBadge(value: planned.formattedRepTarget, label: "target")
                 if let weight = planned.targetWeight {
                     SetRepsBadge(value: weight.formattedWeight(unit: weightUnit), label: weightUnit.symbol)
                 }
             }
+            // One element that reads the plan in words, instead of "135, lbs".
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(planned.spokenPrescription(unit: weightUnit))
         }
         .padding(16)
         .glassBackground()
@@ -348,6 +351,7 @@ struct EditPlannedExerciseView: View {
                         Text("Target Weight (\(weightDraft.input.unit.symbol))")
                             .font(.subheadline.bold())
                             .foregroundStyle(.secondary)
+                            .accessibilityHidden(true) // The field carries its own label.
                         TextField("Optional", text: $weightDraft.text)
                             .accessibilityLabel("Target weight in \(weightDraft.input.unit.spokenName)")
                             .keyboardType(.decimalPad)
@@ -383,8 +387,8 @@ struct EditPlannedExerciseView: View {
                     Button("Cancel") { dismiss() }.foregroundStyle(.secondary)
                 }
             }
-            .onChange(of: repTargetType) { _, newValue in
-                normalizeDraftRepTarget(for: newValue)
+            .onChange(of: repTargetType) { _, _ in
+                normalizeDraftRepTarget()
             }
         }
         .interactiveDismissDisabled(hasChanges)
@@ -415,26 +419,11 @@ struct EditPlannedExerciseView: View {
         }
     }
 
-    private func normalizeDraftRepTarget(for type: PlannedRepTargetType) {
+    /// Keeps every draft target valid when the type changes, since all of them are saved.
+    private func normalizeDraftRepTarget() {
         exactReps = max(1, exactReps)
         rangeLowerBound = max(1, rangeLowerBound)
         rangeUpperBound = max(rangeLowerBound, rangeUpperBound)
-
-        switch type {
-        case .exact:
-            if exactReps < 1 {
-                exactReps = PlannedRepTargetDefaults.exactReps
-            }
-        case .range:
-            if rangeLowerBound < 1 {
-                rangeLowerBound = PlannedRepTargetDefaults.rangeLowerBound
-            }
-            if rangeUpperBound < rangeLowerBound {
-                rangeUpperBound = max(rangeLowerBound, PlannedRepTargetDefaults.rangeUpperBound)
-            }
-        case .failure:
-            break
-        }
     }
 
     private func save() {

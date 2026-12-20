@@ -179,6 +179,46 @@ final class LiftlyUITests: XCTestCase {
         XCTAssertTrue(app.buttons["history.delete.\(deletedID)"].waitForExistence(timeout: 5))
     }
 
+    func testQuickLogSkipsTheLatestSetDuringUndo() {
+        launch("history", extraArguments: ["-LiftlyUITestUndoSeconds", "30", "-weightUnit", "lbs"])
+        openHistory()
+        let latest = app.buttons.matching(
+            NSPredicate(format: "identifier BEGINSWITH %@", "history.delete.")
+        ).firstMatch
+        XCTAssertTrue(latest.waitForExistence(timeout: 5))
+        latest.tap()
+        let undo = app.buttons["deletion.undo"]
+        XCTAssertTrue(undo.waitForExistence(timeout: 3))
+        app.navigationBars["History"].buttons.firstMatch.tap()
+        let logSet = app.buttons["progress.logSet"]
+        XCTAssertTrue(logSet.waitForExistence(timeout: 5))
+        XCTAssertLessThanOrEqual(logSet.frame.maxY, undo.frame.minY)
+        logSet.tap()
+        let weight = app.textFields["quickLog.weight"]
+        XCTAssertTrue(weight.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons.matching(identifier: "deletion.undo").firstMatch.exists)
+        // The history fixture's two most recent sets weigh 120 and 119 pounds.
+        XCTAssertEqual(weight.value as? String, "119")
+    }
+
+    func testHistoryIsReachableAfterDeletingTheOnlyProgram() {
+        launch("history")
+        let program = app.descendants(matching: .any)["program.row.UI History"]
+        XCTAssertTrue(program.waitForExistence(timeout: 10))
+        program.tap()
+        app.buttons["Program Options"].tap()
+        app.buttons["Delete Program"].tap()
+        let undo = app.buttons["deletion.undo"]
+        XCTAssertTrue(undo.waitForExistence(timeout: 3))
+        XCTAssertTrue(undo.waitForNonExistence(timeout: 12))
+        XCTAssertFalse(program.exists)
+
+        openHistory()
+        app.buttons["history.range.All"].tap()
+        XCTAssertEqual(app.descendants(matching: .any)["history.list"].value as? String,
+                       "50 sets loaded")
+    }
+
     func testHistorySelectionLoadMoreRetryAndUndoAcrossPages() {
         launch("history", extraArguments: ["-LiftlyDebugHistoryLoadFailures", "1"])
         openHistory()

@@ -19,7 +19,8 @@ membership in `LiftlyUnitTests`.
 - Touch-and-hold reordering of workout days and exercises: accepted and canceled
   drops, no navigation on drop, and persistence after relaunch.
 - Delayed deletion failures while an edit sheet contains an unsaved draft.
-- History range selection, loading failure and Retry, pagination, and Undo.
+- Quick Log prefilling the preceding set while the latest one awaits deletion.
+- History after deleting the only program, range selection, loading failure and Retry, pagination, and Undo.
 - Workout Live Activity start, confirmed switching, stop, relaunch, empty days,
   cold/warm workout links, missing destinations, nine/ten-name overviews, and
   Notification Center overflow paging with native Dynamic Island screenshots.
@@ -47,7 +48,7 @@ element: `program.row.<name>`, `workout.row.<name>`, `exercise.row.<name>`,
 `deletion.undo`, `progress.exercise.<name>`, `progress.viewAllHistory`,
 `history.row/edit/delete.<uuid>`, `history.range.<range>`, `history.list`
 (whose value reads "<n> sets loaded"), `history.loadMore`,
-`history.initialRetry`, `history.inlineRetry`, `editSet.weight`, and
+`history.initialRetry`, `history.inlineRetry`, `editSet.weight`, `progress.logSet`, `quickLog.weight`, and
 `workout.activity.exercise.<zero-based-position>`. Renaming or
 moving one of these breaks a test, so keep them on the element they name.
 Overview day controls use `programOverview.toggle.<workout-uuid>` and

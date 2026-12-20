@@ -107,8 +107,7 @@ final class WorkoutActivityCoordinator {
     /// Production-only subscriptions. Notifications from background contexts are
     /// delivered to MainActor before touching observable state or SwiftData.
     private func beginObserving() {
-        for name in [ModelContext.didSave,
-                     Notification.Name("NSPersistentStoreRemoteChangeNotification")] {
+        for name in [ModelContext.didSave, Notification.Name.persistentStoreRemoteChange] {
             let token = NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
                 Task { @MainActor in
                     guard let self, self.current != nil else { return }

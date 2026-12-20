@@ -105,6 +105,10 @@ struct ExerciseHistoryView: View {
                 notification, exerciseID: exercise.id, context: context, excluding: pendingIDs
             )
         }
+        .onReceive(NotificationCenter.default.publisher(for: .persistentStoreRemoteChange)
+            .receive(on: DispatchQueue.main)) { _ in
+            refresh()
+        }
         .onChange(of: pendingIDs) { _, _ in
             refresh()
         }
@@ -119,20 +123,26 @@ struct ExerciseHistoryView: View {
 
     private func historyRow(_ set: LoggedSet) -> some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text(set.completedAt.formatted(.dateTime.month(.abbreviated).day().year()))
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
-            HStack(alignment: .firstTextBaseline) {
-                Text(set.weight == 0 ? "Bodyweight" : "\(set.weight.formattedWeight(unit: weightUnit)) \(weightUnit.symbol)")
-                    .font(.subheadline.bold())
-                if set.isPersonalRecord {
-                    PersonalRecordBadge()
+            VStack(alignment: .leading, spacing: 6) {
+                Text(set.completedAt.formatted(.dateTime.month(.abbreviated).day().year()))
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                HStack(alignment: .firstTextBaseline) {
+                    Text(set.weight == 0 ? "Bodyweight" : "\(set.weight.formattedWeight(unit: weightUnit)) \(weightUnit.symbol)")
+                        .font(.subheadline.bold())
+                    if set.isPersonalRecord {
+                        PersonalRecordBadge()
+                    }
+                    Spacer(minLength: 8)
+                    Text("× \(set.reps)")
+                        .font(.subheadline.bold())
+                        .foregroundStyle(.blue)
                 }
-                Spacer(minLength: 8)
-                Text("× \(set.reps)")
-                    .font(.subheadline.bold())
-                    .foregroundStyle(.blue)
             }
+            // Read as one sentence, such as "Sep 12, 2026, 225 pounds, 5 reps", instead of
+            // the separate texts and the unit symbol.
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(set.spokenSummary(unit: weightUnit, dateStyle: .dateTime.month(.abbreviated).day().year()))
 
             HStack(spacing: 12) {
                 Button {
@@ -158,7 +168,6 @@ struct ExerciseHistoryView: View {
         }
         .padding(.vertical, 6)
         .accessibilityElement(children: .contain)
-        .accessibilityLabel(set.spokenSummary(unit: weightUnit, dateStyle: .dateTime.month(.abbreviated).day().year()))
     }
 
     private func refresh() {

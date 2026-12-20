@@ -92,13 +92,43 @@ struct ProgramListSections {
     let others: [Program]
 
     init(programs: [Program]) {
-        let active = programs.first { $0.isActive }
+        let active = ProgramActivation.selected(in: programs)
         self.active = active
         others = programs.filter { $0.id != active?.id }
     }
 }
 
 enum ProgramActivation {
+    /// Preserve the Programs tab's newest-first rule even when imports arrive
+    /// in a different order on each device. Equal timestamps break ties by ID.
+    nonisolated static func selected(in programs: [Program]) -> Program? {
+        programs.filter(\.isActive).min(by: preferred)
+    }
+
+    private nonisolated static func preferred(_ lhs: Program, _ rhs: Program) -> Bool {
+        if lhs.createdAt != rhs.createdAt { return lhs.createdAt > rhs.createdAt }
+        return lhs.id.uuidString < rhs.id.uuidString
+    }
+
+    /// Only the deletion commit chooses a successor. Undo and failed saves keep
+    /// the original selection, and an explicit switch during Undo takes priority.
+    static func replaceDeletedActive(_ deleting: [Program], in context: ModelContext) throws {
+        guard deleting.contains(where: \.isActive) else { return }
+        let deletedIDs = deleting.map(\.id)
+        let candidates = try context.fetch(FetchDescriptor<Program>(
+            predicate: #Predicate { !deletedIDs.contains($0.id) }
+        ))
+        if selected(in: candidates) == nil {
+            candidates.min(by: preferred)?.isActive = true
+        }
+    }
+
+    nonisolated static func reconcile(in context: ModelContext) throws {
+        let active = try context.fetch(FetchDescriptor<Program>(predicate: #Predicate { $0.isActive }))
+        guard active.count > 1, let winner = selected(in: active) else { return }
+        for program in active where program.id != winner.id { program.isActive = false }
+    }
+
     /// Makes `program` the only active program.
     static func activate(_ program: Program, in context: ModelContext) throws {
         let activePrograms = try context.fetch(

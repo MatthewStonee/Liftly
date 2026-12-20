@@ -105,6 +105,7 @@ struct ExercisePickerView: View {
 
 private struct ExercisePickerResultsView: View {
     @Query(sort: \Exercise.name) private var exercises: [Exercise]
+    @Environment(DeletionCoordinator.self) private var deletionCoordinator: DeletionCoordinator?
 
     let hasActiveFilter: Bool
     let onSelect: (Exercise) -> Void
@@ -146,11 +147,15 @@ private struct ExercisePickerResultsView: View {
     }
 
     var body: some View {
-        if exercises.isEmpty {
+        // One row per library exercise, even before startup maintenance merges iCloud copies,
+        // and none waiting out its Undo window.
+        let listedExercises = ExerciseLibrary.pickerExercises(exercises)
+            .filter { deletionCoordinator?.isPending($0) != true }
+        if listedExercises.isEmpty {
             emptyState
         } else {
             List {
-                ForEach(exercises) { exercise in
+                ForEach(listedExercises) { exercise in
                     Button {
                         onSelect(exercise)
                     } label: {
@@ -185,6 +190,8 @@ private struct ExercisePickerResultsView: View {
 
 struct ExerciseRow: View {
     let exercise: Exercise
+    /// A line under the muscle group and equipment, such as how much the exercise is used.
+    var detail: String? = nil
 
     var body: some View {
         HStack(spacing: 14) {
@@ -202,6 +209,11 @@ struct ExerciseRow: View {
                 }
                 .font(.caption)
                 .foregroundStyle(.secondary)
+                if let detail {
+                    Text(detail)
+                        .font(.caption)
+                        .foregroundStyle(.tertiary)
+                }
             }
 
             Spacer()
@@ -232,35 +244,49 @@ struct FilterChip: View {
     }
 }
 
+/// Creates a custom exercise, or edits one passed as `existingExercise`. Library exercises
+/// can't be edited, so Settings ▸ My Exercises offers only custom ones.
 struct CreateExerciseView: View {
     @Environment(\.modelContext) private var context
     @Environment(\.dismiss) private var dismiss
     @Query(sort: \Exercise.name) private var exercises: [Exercise]
 
+    let existingExercise: Exercise?
+
     @State private var viewModel = CreateExerciseViewModel()
-    @State private var name = ""
-    @State private var muscleGroup: MuscleGroup = .chest
-    @State private var equipment: Equipment = .barbell
+    @State private var name: String
+    @State private var muscleGroup: MuscleGroup
+    @State private var equipment: Equipment
     @State private var saveAlert: PersistenceAlert?
     @State private var showingSaveAlert = false
-    @State private var didCreate = false
+    @State private var didSave = false
+
+    init(existingExercise: Exercise? = nil) {
+        self.existingExercise = existingExercise
+        _name = State(initialValue: existingExercise?.name ?? "")
+        _muscleGroup = State(initialValue: existingExercise?.muscleGroup ?? .chest)
+        _equipment = State(initialValue: existingExercise?.equipment ?? .barbell)
+    }
+
+    private var isEditing: Bool { existingExercise != nil }
 
     private var trimmedName: String {
         name.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     private var isDuplicateName: Bool {
-        let normalized = ExerciseLibrary.normalizedName(trimmedName)
-        guard !normalized.isEmpty else { return false }
-        return exercises.contains { ExerciseLibrary.normalizedName($0.name) == normalized }
+        // After a save, the list already holds this name while the sheet animates away.
+        !didSave && viewModel.isDuplicateName(trimmedName, among: exercises, excluding: existingExercise?.id)
     }
 
-    private var canCreateExercise: Bool {
+    private var canSave: Bool {
         !trimmedName.isEmpty && !isDuplicateName
     }
 
     private var hasChanges: Bool {
-        !name.isEmpty || muscleGroup != .chest || equipment != .barbell
+        name != (existingExercise?.name ?? "")
+            || muscleGroup != (existingExercise?.muscleGroup ?? .chest)
+            || equipment != (existingExercise?.equipment ?? .barbell)
     }
 
     var body: some View {
@@ -268,6 +294,8 @@ struct CreateExerciseView: View {
             Form {
                 Section("Exercise Name") {
                     TextField("e.g. Bench Press", text: $name)
+                        // Exercise names such as "Zercher Squat" aren't dictionary words.
+                        .autocorrectionDisabled()
                     if isDuplicateName {
                         Text("An exercise with this name already exists.")
                             .font(.caption)
@@ -298,16 +326,16 @@ struct CreateExerciseView: View {
             }
             .scrollContentBackground(.hidden)
             .appBackground()
-            .navigationTitle("New Exercise")
+            .navigationTitle(isEditing ? "Edit Exercise" : "New Exercise")
             .titleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Cancel") { dismiss() }.foregroundStyle(.secondary)
                 }
                 ToolbarItem(placement: .primaryAction) {
-                    Button("Add") { createExercise() }
+                    Button(isEditing ? "Save" : "Add") { save() }
                         .fontWeight(.bold)
-                        .disabled(!canCreateExercise)
+                        .disabled(!canSave)
                 }
             }
         }
@@ -315,16 +343,30 @@ struct CreateExerciseView: View {
         .persistenceAlert(isPresented: $showingSaveAlert, alert: saveAlert)
     }
 
-    private func createExercise() {
+    private func save() {
         // Ignore extra taps while the sheet closes after a successful save.
-        guard !didCreate, canCreateExercise else { return }
+        guard !didSave, canSave else { return }
 
-        switch viewModel.createExercise(name: name, muscleGroup: muscleGroup, equipment: equipment, context: context) {
+        let result: Result<Void, PersistenceCommandError>
+        if let existingExercise {
+            result = viewModel.updateExercise(
+                existingExercise, name: name, muscleGroup: muscleGroup, equipment: equipment, context: context
+            )
+        } else {
+            result = viewModel.createExercise(
+                name: name, muscleGroup: muscleGroup, equipment: equipment, context: context
+            ).map { _ in }
+        }
+
+        switch result {
         case .success:
-            didCreate = true
+            didSave = true
             dismiss()
         case .failure(let error):
-            saveAlert = PersistenceAlert(title: "Couldn't Create Exercise", error: error)
+            saveAlert = PersistenceAlert(
+                title: isEditing ? "Couldn't Save Exercise" : "Couldn't Create Exercise",
+                error: error
+            )
             showingSaveAlert = true
         }
     }

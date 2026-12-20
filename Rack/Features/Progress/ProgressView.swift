@@ -43,14 +43,12 @@ struct ProgressTabView: View {
     var body: some View {
         NavigationStack(path: $path) {
             Group {
-                if !viewModel.overview.programExercises.isEmpty {
+                if viewModel.overview.hasExercises || viewModel.overview.loadFailed {
                     exerciseList
-                } else if viewModel.hasLoadedOverview {
+                } else if viewModel.overview.weeklyVolume != nil {
                     emptyState(for: overviewSelection.program)
                 } else {
-                    // Only the body pass before `onAppear` lists the exercises lands here;
-                    // it keeps `onAppear` attached.
-                    Color.clear
+                    ProgressView("Loading progress…")
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -69,7 +67,7 @@ struct ProgressTabView: View {
                 PerformanceSignposts.event("Progress appeared")
                 refreshOverview()
             }
-            .onChange(of: activePrograms.first?.id) { _, _ in
+            .onChange(of: activeProgram?.id) { _, _ in
                 refreshOverview()
             }
             .onChange(of: deletionCoordinator?.generation) { _, _ in
@@ -80,10 +78,12 @@ struct ProgressTabView: View {
                     scheduleOverviewRefresh()
                 }
             }
-            // Background contexts (startup maintenance) post `didSave` on their own
-            // thread, so hop to the main thread before touching view state.
+            // Background contexts (startup maintenance) post `didSave` on their own thread,
+            // and iCloud imports arrive only as remote changes, so hop to the main thread
+            // before touching view state.
             .onReceive(
                 NotificationCenter.default.publisher(for: ModelContext.didSave)
+                    .merge(with: NotificationCenter.default.publisher(for: .persistentStoreRemoteChange))
                     .receive(on: DispatchQueue.main)
             ) { _ in
                 scheduleOverviewRefresh()
@@ -130,9 +130,12 @@ struct ProgressTabView: View {
         }
     }
 
+    private var activeProgram: Program? {
+        ProgramActivation.selected(in: activePrograms.filter { deletionCoordinator?.isPending($0) != true })
+    }
+
     private var overviewSelection: (program: Program?, excludedWorkoutIDs: Set<UUID>, excludedPlannedIDs: Set<UUID>) {
-        guard let program = activePrograms.first,
-              deletionCoordinator?.isPending(program) != true else {
+        guard let program = activeProgram else {
             return (nil, [], [])
         }
         let excludedWorkoutIDs = Set(program.workoutsList.filter {
@@ -165,7 +168,7 @@ struct ProgressTabView: View {
             }
             .redacted(reason: isWeeklyVolumeLoading ? .placeholder : [])
 
-            Text("Last 7 days")
+            Text("All exercises · Last 7 days")
                 .font(.caption)
                 .foregroundStyle(.tertiary)
         }
@@ -173,7 +176,7 @@ struct ProgressTabView: View {
         .padding(20)
         .glassBackground()
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Weekly volume, last 7 days")
+        .accessibilityLabel("Weekly volume for all exercises, last 7 days")
         .accessibilityValue(
             isWeeklyVolumeLoading
                 ? "Loading"
@@ -195,18 +198,20 @@ struct ProgressTabView: View {
         ScrollView {
             GlassEffectContainer(spacing: 0) {
                 LazyVStack(spacing: 12) {
-                    weeklyVolumeCard
-
-                    ForEach(viewModel.overview.programExercises) { exercise in
-                        let summary = viewModel.overview.summariesByExerciseID[exercise.id]
-                        NavigationLink(value: ProgressRoute.exercise(exercise)) {
-                            ExerciseProgressRow(exercise: exercise, summary: summary)
+                    let overview = viewModel.overview
+                    if overview.loadFailed {
+                        ProgressLoadError(hasCachedData: overview.weeklyVolume != nil, retry: refreshOverview)
+                    }
+                    if overview.hasExercises {
+                        if !overview.loadFailed || overview.weeklyVolume != nil { weeklyVolumeCard }
+                        if !overview.programExercises.isEmpty {
+                            if !overview.otherExercises.isEmpty { sectionHeading("Active Program") }
+                            exerciseRows(overview.programExercises)
                         }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel(
-                            ExerciseProgressRow.accessibilityLabel(for: exercise, summary: summary, unit: weightUnit)
-                        )
-                        .accessibilityIdentifier("progress.exercise.\(exercise.name)")
+                        if !overview.otherExercises.isEmpty {
+                            sectionHeading(overview.programExercises.isEmpty ? "Exercise History" : "Other Exercises")
+                            exerciseRows(overview.otherExercises)
+                        }
                     }
                 }
             }
@@ -219,8 +224,28 @@ struct ProgressTabView: View {
         }
     }
 
-    /// Progress lists the active program's exercises, so each empty state says which of
-    /// those two steps is missing and leads back to Programs to finish it.
+    private func sectionHeading(_ title: String) -> some View {
+        Text(title)
+            .font(.headline)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.top, 8)
+            .accessibilityAddTraits(.isHeader)
+    }
+
+    private func exerciseRows(_ exercises: [Exercise]) -> some View {
+        ForEach(exercises) { exercise in
+            let summary = viewModel.overview.summariesByExerciseID[exercise.id]
+            let unavailable = summary == nil && viewModel.overview.loadFailed
+            NavigationLink(value: ProgressRoute.exercise(exercise)) {
+                ExerciseProgressRow(exercise: exercise, summary: summary, unavailable: unavailable)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(unavailable ? "\(exercise.name), stats unavailable" :
+                ExerciseProgressRow.accessibilityLabel(for: exercise, summary: summary, unit: weightUnit))
+            .accessibilityIdentifier("progress.exercise.\(exercise.name)")
+        }
+    }
+
     private func emptyState(for activeProgram: Program?) -> some View {
         VStack(spacing: 20) {
             Image(systemName: activeProgram == nil ? "chart.line.uptrend.xyaxis" : "dumbbell")
@@ -258,12 +283,37 @@ struct ProgressTabView: View {
     }
 }
 
+private struct ProgressLoadError: View {
+    let hasCachedData: Bool
+    let retry: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Label("Couldn’t load progress", systemImage: "exclamationmark.triangle")
+                .font(.headline)
+            if hasCachedData {
+                Text("Showing the last available stats.")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+            }
+            Button(action: retry) {
+                Text("Retry").frame(minWidth: 64, minHeight: 44)
+            }
+            .buttonStyle(.glass)
+            .accessibilityIdentifier("progress.retry")
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 4)
+    }
+}
+
 // MARK: - Exercise Row
 
 struct ExerciseProgressRow: View {
     let exercise: Exercise
     /// `nil` while the stats load, which shows placeholders for the values.
     let summary: ExerciseProgressSummary?
+    var unavailable = false
     @AppStorage("weightUnit") private var weightUnit: WeightUnit = .lbs
 
     var body: some View {
@@ -284,40 +334,46 @@ struct ExerciseProgressRow: View {
                         .tracking(-0.3)
                 }
 
-                HStack(spacing: 14) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("PR Weight")
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
-                        if let summary, summary.prWeight <= 0 {
-                            Text("No data")
-                                .font(.subheadline)
-                                .foregroundStyle(.tertiary)
-                        } else {
-                            HStack(alignment: .firstTextBaseline, spacing: 2) {
-                                Text(summary.map { $0.prWeight.formattedWeight(unit: weightUnit) } ?? "000")
-                                    .font(.title3.bold())
-                                    .foregroundStyle(.white)
-                                Text(weightUnit.symbol)
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
+                if unavailable {
+                    Text("Stats unavailable")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                } else {
+                    HStack(spacing: 14) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("PR Weight")
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                            if let summary, summary.prWeight <= 0 {
+                                Text("No data")
+                                    .font(.subheadline)
+                                    .foregroundStyle(.tertiary)
+                            } else {
+                                HStack(alignment: .firstTextBaseline, spacing: 2) {
+                                    Text(summary.map { $0.prWeight.formattedWeight(unit: weightUnit) } ?? "000")
+                                        .font(.title3.bold())
+                                        .foregroundStyle(.white)
+                                    Text(weightUnit.symbol)
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                }
+                                .redacted(reason: summary == nil ? .placeholder : [])
                             }
-                            .redacted(reason: summary == nil ? .placeholder : [])
                         }
-                    }
 
-                    Rectangle()
-                        .fill(.white.opacity(0.12))
-                        .frame(width: 0.5, height: 28)
+                        Rectangle()
+                            .fill(.white.opacity(0.12))
+                            .frame(width: 0.5, height: 28)
 
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("Sets")
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
-                        Text(summary.map { "\($0.setCount)" } ?? "00")
-                            .font(.title3.bold())
-                            .foregroundStyle(.white)
-                            .redacted(reason: summary == nil ? .placeholder : [])
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Sets")
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                            Text(summary.map { "\($0.setCount)" } ?? "00")
+                                .font(.title3.bold())
+                                .foregroundStyle(.white)
+                                .redacted(reason: summary == nil ? .placeholder : [])
+                        }
                     }
                 }
             }
@@ -371,6 +427,10 @@ struct ExerciseProgressView: View {
     @State private var setToEdit: LoggedSet?
     @AppStorage("weightUnit") private var weightUnit: WeightUnit = .lbs
     @Environment(\.locale) private var locale
+    /// Grows with Dynamic Type, so a date such as "Sep 12" keeps to one line.
+    @ScaledMetric(relativeTo: .caption) private var recentSetDateWidth: CGFloat = 50
+    // The root Undo banner overlaps the tab bar and the bottom of this inset.
+    @ScaledMetric(relativeTo: .subheadline) private var undoClearance: CGFloat = 64
 
     var body: some View {
         let metrics = viewModel.exerciseMetrics
@@ -382,16 +442,27 @@ struct ExerciseProgressView: View {
                         .foregroundStyle(.white)
                         .tracking(-0.5)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                    statsCard(pr: metrics.personalRecord, totalVol: metrics.totalVolume)
-                    TimeRangePicker(selection: viewModel.timeRange, identifierPrefix: "progress.range") { range in
-                        viewModel.updateTimeRange(range)
+                    if viewModel.metricsLoadFailed {
+                        ProgressLoadError(hasCachedData: metrics.latestSet != nil) {
+                            viewModel.refreshExerciseMetrics(for: exercise, context: context)
+                        }
                     }
-                    ExerciseProgressChartCard(chartPoints: metrics.chartPoints, weightUnit: weightUnit)
-                        .equatable()
-                    setHistoryCard(
-                        recentSets: metrics.recentSets.filter { deletionCoordinator?.isPending($0) != true },
-                        isEmpty: !metrics.hasFilteredSets
-                    )
+                    if !viewModel.metricsLoadFailed || metrics.latestSet != nil {
+                        statsCard(pr: metrics.personalRecord, totalVol: metrics.totalVolume)
+                        TimeRangePicker(selection: viewModel.timeRange, identifierPrefix: "progress.range") { range in
+                            viewModel.updateTimeRange(range)
+                        }
+                        ExerciseProgressChartCard(chartPoints: metrics.chartPoints, weightUnit: weightUnit)
+                            .equatable()
+                        setHistoryCard(
+                            recentSets: metrics.recentSets.filter { deletionCoordinator?.isPending($0) != true },
+                            isEmpty: !metrics.hasFilteredSets
+                        )
+                    } else {
+                        NavigationLink("View All History", value: ProgressRoute.history(exercise))
+                            .frame(minHeight: 44)
+                            .accessibilityIdentifier("progress.viewAllHistory")
+                    }
                 }
             }
             .padding(.horizontal, 16)
@@ -415,13 +486,15 @@ struct ExerciseProgressView: View {
             .accessibilityLabel("Log Set")
             .accessibilityIdentifier("progress.logSet")
             .padding(.trailing, 20)
-            .padding(.bottom, 12)
+            .padding(.bottom, 12 + (deletionCoordinator?.showsToast == true ? undoClearance : 0))
         }
         .sheet(isPresented: $showingQuickLog) {
             QuickLogSheet(
                 exercise: exercise,
                 viewModel: viewModel,
-                latestSet: viewModel.exerciseMetrics.latestSet,
+                latestSet: viewModel.quickLogPrefill(
+                    excluding: deletionCoordinator?.pendingLoggedSetIDs(for: exercise.id) ?? []
+                ),
                 weightInput: WeightInput(unit: weightUnit, locale: locale)
             ).deletionUndoToast(deletionCoordinator)
         }
@@ -437,6 +510,10 @@ struct ExerciseProgressView: View {
         }
         .onDisappear {
             viewModel.exerciseDetailDisappeared()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .persistentStoreRemoteChange)
+            .receive(on: DispatchQueue.main)) { _ in
+            viewModel.refreshExerciseMetrics(for: exercise, context: context, mayHaveDeletions: true)
         }
         .onReceive(NotificationCenter.default.publisher(for: LoggedSetChange.didCommit)) { notification in
             viewModel.handleCommittedChange(notification, exercise: exercise, context: context)
@@ -454,26 +531,41 @@ struct ExerciseProgressView: View {
 
     // MARK: Cards
 
+    /// Each badge reads to VoiceOver as a label and a value in words, such as "PR weight,
+    /// 225 pounds", rather than its abbreviated visible text.
     private func statsCard(pr: LoggedSet?, totalVol: Double) -> some View {
-        GlassCard {
+        let prWeightText = pr.map { $0.weight.formattedWeight(unit: weightUnit) }
+        let prRepsText = pr.map { "\($0.reps) \($0.reps == 1 ? "rep" : "reps")" }
+        let totalVolumeText = totalVol > 0
+            ? weightUnit.display(totalVol).formatted(.number.precision(.fractionLength(0)))
+            : nil
+
+        return GlassCard {
             HStack(spacing: 8) {
                 StatBadge(
-                    value: pr.map { "\($0.weight.formattedWeight(unit: weightUnit)) \(weightUnit.symbol)" } ?? "\u{2014}",
+                    value: prWeightText.map { "\($0) \(weightUnit.symbol)" } ?? "\u{2014}",
                     label: "PR Weight",
                     surface: .embedded
                 )
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("PR weight")
+                .accessibilityValue(prWeightText.map { "\($0) \(weightUnit.spokenName)" } ?? "None")
                 StatBadge(
-                    value: pr.map { "\($0.reps) reps" } ?? "\u{2014}",
+                    value: prRepsText ?? "\u{2014}",
                     label: "At PR",
                     surface: .embedded
                 )
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("Reps at PR")
+                .accessibilityValue(prRepsText ?? "None")
                 StatBadge(
-                    value: totalVol > 0
-                        ? weightUnit.display(totalVol).formatted(.number.precision(.fractionLength(0)))
-                        : "\u{2014}",
+                    value: totalVolumeText ?? "\u{2014}",
                     label: "Total Vol. (\(weightUnit.symbol))",
                     surface: .embedded
                 )
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("Total volume")
+                .accessibilityValue(totalVolumeText.map { "\($0) \(weightUnit.spokenName)" } ?? "None")
             }
         }
     }
@@ -502,7 +594,7 @@ struct ExerciseProgressView: View {
                                 Text(set.completedAt.formatted(.dateTime.month(.abbreviated).day()))
                                     .font(.caption)
                                     .foregroundStyle(.secondary)
-                                    .frame(width: 50, alignment: .leading)
+                                    .frame(width: recentSetDateWidth, alignment: .leading)
                                 Text(set.weight == 0 ? "Bodyweight" : "\(set.weight.formattedWeight(unit: weightUnit)) \(weightUnit.symbol)")
                                     .font(.subheadline)
                                 if set.isPersonalRecord {
@@ -615,6 +707,7 @@ struct ExerciseProgressChartCard: View, Equatable {
                 Text("Max Weight Over Time (\(weightUnit.symbol))")
                     .font(.subheadline.bold())
                     .foregroundStyle(.secondary)
+                    .accessibilityLabel("Max weight over time, in \(weightUnit.spokenName)")
 
                 if chartPoints.count < 2 {
                     VStack(spacing: 8) {
@@ -639,11 +732,13 @@ struct ExerciseProgressChartCard: View, Equatable {
                     let displayPoints = zip(chartPoints, weights).map { point, weight in
                         DisplayPoint(date: point.date, weight: weight, floor: yDomain.lowerBound)
                     }
+                    // Not drawn on the chart; VoiceOver's chart description names the axis with it.
+                    let weightAxisName = "Weight in \(weightUnit.spokenName)"
                     Chart {
                         AreaPlot(displayPoints,
                                  x: .value("Date", \.date),
                                  yStart: .value("Axis Floor", \.floor),
-                                 yEnd: .value("Weight (\(weightUnit.symbol))", \.weight))
+                                 yEnd: .value(weightAxisName, \.weight))
                             .foregroundStyle(
                                 LinearGradient(colors: [.blue.opacity(0.3), .clear],
                                                startPoint: .top, endPoint: .bottom)
@@ -651,13 +746,13 @@ struct ExerciseProgressChartCard: View, Equatable {
                             .interpolationMethod(.catmullRom)
                         LinePlot(displayPoints,
                                  x: .value("Date", \.date),
-                                 y: .value("Weight (\(weightUnit.symbol))", \.weight))
+                                 y: .value(weightAxisName, \.weight))
                             .foregroundStyle(Color.blue)
                             .interpolationMethod(.catmullRom)
                         if chartPoints.count <= 60 {
                             PointPlot(displayPoints,
                                       x: .value("Date", \.date),
-                                      y: .value("Weight (\(weightUnit.symbol))", \.weight))
+                                      y: .value(weightAxisName, \.weight))
                                 .foregroundStyle(Color.blue)
                                 .symbolSize(30)
                         }

@@ -22,7 +22,7 @@ enum PlannedRepTargetType: String, Codable, CaseIterable {
         case .exact:
             return "\(PlannedRepTargetDefaults.exactReps) reps"
         case .range:
-            return "\(PlannedRepTargetDefaults.rangeLowerBound)-\(PlannedRepTargetDefaults.rangeUpperBound) reps"
+            return "\(PlannedRepTargetDefaults.rangeLowerBound)–\(PlannedRepTargetDefaults.rangeUpperBound) reps"
         case .failure:
             return "To failure"
         }

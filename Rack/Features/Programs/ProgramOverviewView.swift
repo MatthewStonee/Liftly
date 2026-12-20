@@ -169,15 +169,11 @@ private struct ProgramOverviewExerciseRow: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.vertical, 10)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(exerciseName), \(spokenPrescription)")
+        .accessibilityLabel("\(exerciseName), \(planned.spokenPrescription(unit: weightUnit))")
     }
 
     private var exerciseName: String {
         planned.exercise?.name ?? "Exercise"
-    }
-
-    private var setCountText: String {
-        "\(planned.sets) \(planned.sets == 1 ? "set" : "sets")"
     }
 
     private var visibleRepTarget: String {
@@ -196,9 +192,9 @@ private struct ProgramOverviewExerciseRow: View {
     private var visiblePrescription: String {
         let repPrescription: String
         if planned.repTargetType == .failure {
-            repPrescription = "\(setCountText) to \(visibleRepTarget)"
+            repPrescription = "\(planned.setCountText) to \(visibleRepTarget)"
         } else {
-            repPrescription = "\(setCountText) × \(visibleRepTarget)"
+            repPrescription = "\(planned.setCountText) × \(visibleRepTarget)"
         }
 
         guard let weight = planned.targetWeight else {
@@ -206,25 +202,5 @@ private struct ProgramOverviewExerciseRow: View {
         }
 
         return "\(repPrescription) · \(weight.formattedWeight(unit: weightUnit)) \(weightUnit.symbol)"
-    }
-
-    private var spokenPrescription: String {
-        let repPrescription: String
-        switch planned.repTargetType {
-        case .exact:
-            let reps = planned.exactRepTarget
-            repPrescription = "\(setCountText) by \(reps) \(reps == 1 ? "rep" : "reps")"
-        case .range:
-            let range = planned.repRange
-            repPrescription = "\(setCountText) by \(range.lowerBound) to \(range.upperBound) reps"
-        case .failure:
-            repPrescription = "\(setCountText) to failure"
-        }
-
-        guard let weight = planned.targetWeight else {
-            return repPrescription
-        }
-
-        return "\(repPrescription), target weight \(weight.formattedWeight(unit: weightUnit)) \(weightUnit.spokenName)"
     }
 }

@@ -1,6 +1,9 @@
 import SwiftData
 import Foundation
 
+/// A workout as a whole. Nothing creates sessions yet: Quick Log saves each set on its own,
+/// so every `LoggedSet.session` is `nil`. The model stays in the schema because CloudKit
+/// schema changes must be additive.
 @Model
 final class WorkoutSession {
     var id: UUID = UUID()
@@ -19,36 +22,6 @@ final class WorkoutSession {
         self.completedAt = nil
         self.notes = ""
         self.workoutTemplate = workoutTemplate
-    }
-
-    var loggedSetsList: [LoggedSet] {
-        loggedSets ?? []
-    }
-
-    var duration: TimeInterval? {
-        guard let completed = completedAt else { return nil }
-        return completed.timeIntervalSince(startedAt)
-    }
-
-    var formattedDuration: String {
-        guard let duration else { return "In Progress" }
-        let minutes = Int(duration) / 60
-        let hours = minutes / 60
-        let remainingMinutes = minutes % 60
-        if hours > 0 {
-            return "\(hours)h \(remainingMinutes)m"
-        }
-        return "\(minutes)m"
-    }
-
-    var totalVolume: Double {
-        loggedSetsList.reduce(0) { $0 + ($1.weight * Double($1.reps)) }
-    }
-
-    var setsByExercise: [Exercise: [LoggedSet]] {
-        Dictionary(grouping: loggedSetsList.compactMap { $0.exercise != nil ? $0 : nil }) {
-            $0.exercise!
-        }
     }
 }
 

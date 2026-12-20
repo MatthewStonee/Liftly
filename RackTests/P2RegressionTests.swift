@@ -205,6 +205,93 @@ struct P2RegressionTests {
         #expect(try TestStore.savedModels(LoggedSet.self, in: container).count == 2)
     }
 
+    // MARK: Custom exercises
+
+    @Test func onlyUnusedCustomExercisesAreDeleted() throws {
+        let unused = try Fixtures.savedExercise(in: context, name: "Zercher Squat")
+        let logged = try Fixtures.savedExercise(in: context, name: "Landmine Press")
+        _ = try Fixtures.savedSet(for: logged, reps: 5, weight: 100, daysAgo: 1, isPersonalRecord: true, in: context)
+        let library = try Fixtures.savedExercise(in: context) // Bench Press, a library entry.
+        var fetched: [DeletionCoordinator.FetchKind] = []
+        let batch = DeletionCoordinator(
+            context: context, alertCenter: alerts,
+            sleep: { _ in try await Task.sleep(for: .seconds(3600)) },
+            onFetch: { fetched.append($0) }
+        )
+
+        // My Exercises offers deletion only for unused custom exercises; the commit checks again.
+        batch.request(unused)
+        batch.request(logged)
+        batch.request(library)
+        batch.expire(generation: try #require(batch.generation))
+
+        #expect(fetched == [.requestedExercises])
+        #expect(Set(try TestStore.savedModels(Exercise.self, in: container).map(\.id)) == [logged.id, library.id])
+        #expect(try TestStore.savedModels(LoggedSet.self, in: container).count == 1)
+        #expect(alerts.currentAlert == nil)
+    }
+
+    @Test func exerciseDeletionNamesItsToastAndCanBeUndone() throws {
+        let first = try Fixtures.savedExercise(in: context, name: "Zercher Squat")
+        let second = try Fixtures.savedExercise(in: context, name: "Landmine Press")
+        let batch = coordinator()
+
+        batch.request(first)
+        #expect(batch.toastMessage == "Exercise deleted")
+        batch.request(second)
+        #expect(batch.toastMessage == "2 exercises deleted")
+        #expect(batch.isPending(first) && batch.isPending(second))
+        batch.undo()
+
+        #expect(!batch.isPending(first))
+        #expect(try TestStore.savedModels(Exercise.self, in: container).count == 2)
+    }
+
+    @Test func exerciseThatGainsAPlanDuringUndoIsKept() throws {
+        let exercise = try Fixtures.savedExercise(in: context, name: "Zercher Squat")
+        let program = try Fixtures.savedProgram(in: context, workoutNames: ["Legs"])
+        let workout = try #require(program.workoutsList.first)
+        let batch = coordinator()
+
+        batch.request(exercise)
+        // Planned during the Undo window, here or on another device.
+        _ = try WorkoutTemplateDetailViewModel()
+            .addExercise(exercise, to: workout, repTargetType: .exact, context: context)
+            .get()
+        batch.expire(generation: try #require(batch.generation))
+
+        #expect(try TestStore.savedModels(Exercise.self, in: container).map(\.id) == [exercise.id])
+        #expect(try TestStore.savedModels(PlannedExercise.self, in: container).count == 1)
+    }
+
+    @Test func myExercisesListsCustomExercisesWithTheirUsage() throws {
+        let library = try Fixtures.savedExercise(in: context) // Bench Press, a library entry.
+        let custom = try Fixtures.savedExercise(in: context, name: "Zercher Squat")
+        let pending = try Fixtures.savedExercise(in: context, name: "Landmine Press")
+        _ = try Fixtures.savedSet(for: custom, reps: 5, weight: 100, daysAgo: 1, isPersonalRecord: true, in: context)
+        let program = try Fixtures.savedProgram(in: context, workoutNames: ["Legs"])
+        let workout = try #require(program.workoutsList.first)
+        // Planned twice on one day still counts as one workout.
+        for _ in 0..<2 {
+            _ = try WorkoutTemplateDetailViewModel()
+                .addExercise(custom, to: workout, repTargetType: .exact, context: context)
+                .get()
+        }
+        let batch = coordinator()
+        batch.request(pending)
+        let viewModel = CustomExercisesViewModel()
+
+        let listed = viewModel.customExercises([library, custom, pending], hiding: batch)
+        viewModel.refreshUsage(for: listed, context: context)
+
+        #expect(listed.map(\.id) == [custom.id])
+        let usage = try #require(viewModel.usageByExerciseID[custom.id])
+        #expect(usage == ExerciseUsage(setCount: 1, plannedCount: 2, workoutCount: 1))
+        #expect(usage.summary == "1 set · 1 workout")
+        #expect(!usage.isUnused)
+        #expect(ExerciseUsage().summary == "Not used")
+    }
+
     @Test func failedBatchRestoresVisibilityAndPersistedModels() throws {
         let program = try Fixtures.savedProgram(in: context)
         let saves = SaveSwitch(isFailing: true)
@@ -502,7 +589,6 @@ private struct HistoryTestFailure: Error {}
 
 @MainActor
 private final class HistoryFailureSwitch {
-    var failOffset: Int?
     var shouldFail = false
     var cutoffs: [Date] = []
 }
@@ -822,7 +908,6 @@ struct ExerciseHistoryViewModelTests {
 
         model.appear(exerciseID: exercise.id, context: context, excluding: [])
         #expect(model.rows.count == 100)
-        #expect(requests.last?.offset == 0)
         #expect(requests.last?.limit == 100)
     }
 
@@ -857,6 +942,57 @@ struct ExerciseHistoryViewModelTests {
         #expect(editViewModel.exerciseMetrics.chartPoints.isEmpty)
         #expect(editViewModel.exerciseMetrics.totalVolume == 0)
         #expect(editViewModel.exerciseMetrics.latestSet == nil)
+    }
+
+    @Test(arguments: [true, false])
+    func pagingAcrossAnImportKeepsOneOrderedWindow(inserting: Bool) throws {
+        let (container, exercise) = try historyFixture(rowCount: 55)
+        let model = ExerciseHistoryViewModel()
+        model.appear(exerciseID: exercise.id, context: container.mainContext, excluding: [])
+        let anchor = model.rows[20].id
+        model.scrollAnchorID = anchor
+        let other = ModelContext(container)
+        if inserting {
+            let otherExercise = try #require(try other.existingModel(exercise))
+            let set = LoggedSet(exercise: otherExercise, reps: 5, weight: 200)
+            set.completedAt = model.rows[0].completedAt.addingTimeInterval(1)
+            other.insert(set)
+        } else {
+            other.delete(try #require(try other.existingModel(model.rows[0])))
+        }
+        try other.save()
+        // Load More can race ahead of the remote-change notification.
+        model.loadMore(exerciseID: exercise.id, context: container.mainContext, excluding: [])
+        let expected = ProgressViewModel.historyNewestFirst(try TestStore.savedModels(LoggedSet.self, in: container))
+        #expect(model.rows.map(\.id) == expected.map(\.id))
+        #expect(model.rows.count == (inserting ? 56 : 54))
+        #expect(!model.hasMore)
+        #expect(model.scrollAnchorID == anchor)
+    }
+
+    @Test func syncRepairUpdatesAnOpenHistoryPageOnDisk() async throws {
+        let directory = try TestStore.makeTemporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let container = try TestStore.makeOnDiskContainer(at: directory.appending(path: "Records.store"))
+        let context = container.mainContext
+        let exercise = try Fixtures.savedExercise(in: context)
+        let previous = try Fixtures.savedSet(for: exercise, reps: 5, weight: 90, daysAgo: 2,
+                                            isPersonalRecord: true, in: context)
+        let best = try Fixtures.savedSet(for: exercise, reps: 5, weight: 95, daysAgo: 1,
+                                        isPersonalRecord: false, in: context)
+        let history = ExerciseHistoryViewModel()
+        history.appear(exerciseID: exercise.id, context: context, excluding: [])
+        #expect(history.rows.filter(\.isPersonalRecord).map(\.id) == [previous.id])
+        let subscription = NotificationCenter.default.publisher(for: LoggedSetChange.didCommit)
+            .sink { notification in
+                history.handleCommittedChange(notification, exerciseID: exercise.id, context: context, excluding: [])
+            }
+        defer { subscription.cancel() }
+
+        let actor = await Task.detached { PersonalRecordBackfillActor(modelContainer: container) }.value
+        await AppDataStore.repairAfterImport(actor)
+        #expect(history.rows.filter(\.isPersonalRecord).map(\.id) == [best.id])
+        #expect(!context.hasChanges)
     }
 
     @Test func sqlitePagesEveryTiedRowExactlyOnce() throws {
@@ -1012,25 +1148,25 @@ struct ExerciseHistoryViewModelTests {
         var requestCount = 0
         let model = ExerciseHistoryViewModel(pageLoader: { request, context in
             requestCount += 1
-            if failure.failOffset == request.offset { throw HistoryTestFailure() }
+            if failure.shouldFail { throw HistoryTestFailure() }
             return try ExerciseHistoryViewModel.fetchPage(request, in: context)
         })
         model.loadInitial(exerciseID: exercise.id, context: context, excluding: [])
         let firstPageIDs = model.rows.map(\.id)
-        failure.failOffset = 50
+        failure.shouldFail = true
         model.loadMore(exerciseID: exercise.id, context: context, excluding: [])
         #expect(model.rows.map(\.id) == firstPageIDs)
         #expect(model.inlineError?.message == "Your history couldn’t be loaded. Try again.")
-        failure.failOffset = nil
+        failure.shouldFail = false
         model.retry(exerciseID: exercise.id, context: context, excluding: [])
         #expect(model.rows.count == 55)
         #expect(model.inlineError == nil)
 
-        failure.failOffset = 0
+        failure.shouldFail = true
         model.refresh(exerciseID: exercise.id, context: context, excluding: [])
         #expect(model.rows.count == 55)
         #expect(model.inlineError != nil)
-        failure.failOffset = nil
+        failure.shouldFail = false
         model.retry(exerciseID: exercise.id, context: context, excluding: [])
         #expect(model.rows.count == 55)
         #expect(model.inlineError == nil)
@@ -1116,7 +1252,7 @@ struct LargeStoreBenchmarkTests {
 
         let boundedHistoryStart = clock.now
         let page = try ExerciseHistoryViewModel.fetchPage(HistoryPageRequest(
-            exerciseID: exerciseID, cutoff: .distantPast, offset: 0, limit: 50,
+            exerciseID: exerciseID, cutoff: .distantPast, limit: 50,
             excludedPendingDeletionIDs: []
         ), in: context)
         let boundedHistoryTime = boundedHistoryStart.duration(to: clock.now)

@@ -289,6 +289,75 @@ final class StartupMaintenanceTests {
         #expect(try TestStore.savedModels(LoggedSet.self, in: container).filter(\.isPersonalRecord).isEmpty)
     }
 
+    @Test func duplicateRecordFlagsAreRepairedEachLaunch() async throws {
+        // Two devices each flagged their own offline set, and iCloud merged both.
+        defaults.set(true, forKey: "prBackfillComplete")
+        let exercise = insertedExercise("Landmine Press", .shoulders, .other)
+        insertedSet(exercise, reps: 5, weight: 100, isRecord: true)
+        let heavier = insertedSet(exercise, reps: 5, weight: 110, isRecord: true)
+        // Equal weights keep the earlier set.
+        let earlierTie = insertedSet(exercise, reps: 3, weight: 90, isRecord: true)
+        earlierTie.completedAt = Date(timeIntervalSince1970: 1_000)
+        let laterTie = insertedSet(exercise, reps: 3, weight: 90, isRecord: true)
+        laterTie.completedAt = Date(timeIntervalSince1970: 2_000)
+        // A rep count with a single record is left alone.
+        let eightRepRecord = insertedSet(exercise, reps: 8, weight: 80, isRecord: true)
+        try context.save()
+
+        let backfill = PersonalRecordBackfillActor(modelContainer: container)
+        await backfill.backfillIfNeeded(defaults: defaults)
+        let changed = await backfill.repairSyncedData()
+
+        #expect(changed == [exercise.id])
+        let records = try TestStore.savedModels(LoggedSet.self, in: container).filter(\.isPersonalRecord)
+        #expect(Set(records.map(\.id)) == [heavier.id, earlierTie.id, eightRepRecord.id])
+    }
+
+    @Test func remoteRepairFixesMissingAndIncorrectFlagsAndThenIsIdempotent() async throws {
+        let exercise = insertedExercise("Landmine Press", .shoulders, .other)
+        insertedSet(exercise, reps: 5, weight: 90, isRecord: true)
+        let best = insertedSet(exercise, reps: 5, weight: 95, isRecord: false)
+        let missing = insertedSet(exercise, reps: 8, weight: 80, isRecord: false)
+        insertedSet(exercise, reps: 10, weight: 0, isRecord: true)
+        try context.save()
+
+        let repair = PersonalRecordBackfillActor(modelContainer: container)
+        let changed = await repair.repairSyncedData()
+        #expect(changed == [exercise.id])
+        let records = try TestStore.savedModels(LoggedSet.self, in: container).filter(\.isPersonalRecord)
+        #expect(Set(records.map(\.id)) == [best.id, missing.id])
+        let second = await repair.repairSyncedData()
+        #expect(second == [])
+
+        let other = ModelContext(container)
+        let imported = LoggedSet(exercise: try #require(try other.existingModel(exercise)), reps: 5, weight: 110)
+        other.insert(imported)
+        try other.save()
+        await AppDataStore.repairAfterImport(repair)
+        let updated = try TestStore.savedModels(LoggedSet.self, in: container).filter(\.isPersonalRecord)
+        #expect(Set(updated.map(\.id)) == [imported.id, missing.id])
+    }
+
+    // MARK: Exercise picker
+
+    @Test func pickerShowsOneCopyOfEachLibraryExercise() throws {
+        // After a reinstall, iCloud delivers the original library beside this launch's
+        // fresh seed, until the next launch merges them.
+        let freshCopy = insertedExercise("Bench Press", .chest, .barbell, createdAt: Date(timeIntervalSince1970: 2_000))
+        let original = insertedExercise("bench press ", .chest, .barbell, createdAt: Date(timeIntervalSince1970: 1_000))
+        let squat = insertedExercise("Squat", .quads, .barbell)
+        // Maintenance never merges custom exercises, so both copies stay listed.
+        let custom = insertedExercise("Landmine Press", .shoulders, .other)
+        let customCopy = insertedExercise("Landmine Press", .shoulders, .other)
+        try context.save()
+
+        let listed = ExerciseLibrary.pickerExercises([freshCopy, original, squat, custom, customCopy])
+
+        #expect(listed.map(\.id) == [original.id, squat.id, custom.id, customCopy.id])
+        #expect(ExerciseLibrary.isLibraryExercise(original))
+        #expect(!ExerciseLibrary.isLibraryExercise(custom))
+    }
+
     // MARK: Helpers
 
     private func insertedExercise(

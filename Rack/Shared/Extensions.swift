@@ -60,12 +60,36 @@ extension PlannedExercise {
     var formattedRepTarget: String {
         switch repTargetType {
         case .exact:
-            return "\(exactRepTarget) reps"
+            return "\(exactRepTarget) \(exactRepTarget == 1 ? "rep" : "reps")"
         case .range:
             let repRange = repRange
-            return "\(repRange.lowerBound)-\(repRange.upperBound) reps"
+            return "\(repRange.lowerBound)–\(repRange.upperBound) reps"
         case .failure:
             return "Failure"
         }
+    }
+
+    /// The set count, such as "1 set" or "3 sets".
+    var setCountText: String {
+        "\(sets) \(sets == 1 ? "set" : "sets")"
+    }
+
+    /// How VoiceOver reads the plan, such as "3 sets by 8 to 12 reps, target weight
+    /// 135 pounds", since a dash and a unit symbol don't read well aloud.
+    func spokenPrescription(unit: WeightUnit) -> String {
+        let repPrescription: String
+        switch repTargetType {
+        case .exact:
+            let reps = exactRepTarget
+            repPrescription = "\(setCountText) by \(reps) \(reps == 1 ? "rep" : "reps")"
+        case .range:
+            let range = repRange
+            repPrescription = "\(setCountText) by \(range.lowerBound) to \(range.upperBound) reps"
+        case .failure:
+            repPrescription = "\(setCountText) to failure"
+        }
+
+        guard let targetWeight else { return repPrescription }
+        return "\(repPrescription), target weight \(targetWeight.formattedWeight(unit: unit)) \(unit.spokenName)"
     }
 }

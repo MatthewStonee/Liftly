@@ -5,6 +5,7 @@ struct ProgramDetailView: View {
     @Environment(\.modelContext) private var context
     @Environment(\.dismiss) private var dismiss
     let program: Program
+    let isActive: Bool
     var onDeleteProgram: (() -> Void)?
     @State private var showingAddWorkout = false
     @State private var showingEditProgram = false
@@ -44,7 +45,7 @@ struct ProgramDetailView: View {
                                 commitWorkoutOrder(orderedIDs)
                             }
                         ) { workout in
-                            WorkoutTemplateRow(workout: workout)
+                            WorkoutTemplateRow(workout: workout, exercises: workout.sortedExercises)
                                 .accessibilityElement(children: .contain)
                                 .accessibilityLabel(workout.name)
                                 .accessibilityIdentifier("workout.row.\(workout.name)")
@@ -74,6 +75,8 @@ struct ProgramDetailView: View {
         }
         .navigationTitle(program.name)
         .titleDisplayMode(.inline)
+        // The overlay is modal, so the bar can't leave, edit, or delete the program under it.
+        .navigationBarBackButtonHidden(showingAddWorkout)
         .appBackground()
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
@@ -93,6 +96,7 @@ struct ProgramDetailView: View {
                         .fontWeight(.semibold)
                 }
                 .accessibilityLabel("Program Options")
+                .disabled(showingAddWorkout)
             }
         }
         .sheet(isPresented: $showingEditProgram) {
@@ -132,7 +136,7 @@ struct ProgramDetailView: View {
             }
             .padding(.top, 4)
 
-            if !program.isActive {
+            if !isActive {
                 setActiveButton
             }
         }
@@ -142,7 +146,7 @@ struct ProgramDetailView: View {
 
     @ViewBuilder
     private var programHeading: some View {
-        if program.isActive {
+        if isActive {
             ViewThatFits(in: .horizontal) {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
                     programLabel
@@ -349,14 +353,20 @@ private struct AddWorkoutOverlay: View {
 
 struct WorkoutTemplateRow: View {
     let workout: WorkoutTemplate
+    /// The day's exercises in order. The parent passes them in because adding one reloads
+    /// the relationship without notifying views that read it, so a row that read them
+    /// itself would keep showing the day as it was.
+    let exercises: [PlannedExercise]
 
     var body: some View {
         // Resolved by `ProgramsView`'s `navigationDestination(for:)`.
         NavigationLink(value: ProgramsRoute.workout(workout)) {
-            rowContent(exercises: workout.sortedExercises)
+            rowContent(exercises: exercises)
+                // Padding inside the label, so a tap anywhere on the card opens the day.
+                .padding(20)
+                .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .padding(20)
         .glassBackground()
     }
 
@@ -411,6 +421,5 @@ struct WorkoutTemplateRow: View {
             }
             .accessibilityHidden(true)
         }
-        .contentShape(Rectangle())
     }
 }

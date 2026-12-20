@@ -28,12 +28,13 @@ struct ProgramsView: View {
     var body: some View {
         let visiblePrograms = programs.filter { deletionCoordinator?.isPending($0) != true }
 
+        let sections = ProgramListSections(programs: visiblePrograms)
         NavigationStack(path: $path) {
             Group {
                 if visiblePrograms.isEmpty {
                     emptyState
                 } else {
-                    programList(ProgramListSections(programs: visiblePrograms))
+                    programList(sections)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -43,7 +44,7 @@ struct ProgramsView: View {
             .navigationDestination(for: ProgramsRoute.self) { route in
                 switch route {
                 case .program(let program):
-                    ProgramDetailView(program: program, onDeleteProgram: {
+                    ProgramDetailView(program: program, isActive: sections.active?.id == program.id, onDeleteProgram: {
                         deletionCoordinator?.request(program)
                     })
                 case .workout(let workout):

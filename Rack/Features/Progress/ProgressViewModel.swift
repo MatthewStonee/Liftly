@@ -33,7 +33,7 @@ nonisolated struct ExerciseProgressSummary: Sendable, Equatable {
     var setCount: Int = 0
 }
 
-/// What the overview's background load returns for the listed exercises.
+/// Stats for all exercises with history, plus any planned exercises without sets.
 nonisolated struct ProgressOverviewStats: Sendable {
     var summariesByExerciseID: [UUID: ExerciseProgressSummary] = [:]
     var weeklyVolume: Double = 0
@@ -41,9 +41,12 @@ nonisolated struct ProgressOverviewStats: Sendable {
 
 struct ProgressOverview {
     var programExercises: [Exercise] = []
-    /// An exercise without an entry is still loading its stats.
+    var otherExercises: [Exercise] = []
+    var hasExercises: Bool { !programExercises.isEmpty || !otherExercises.isEmpty }
+    var loadFailed = false
+    /// Missing entries are unavailable after a failed load, otherwise still loading.
     var summariesByExerciseID: [UUID: ExerciseProgressSummary] = [:]
-    /// `nil` while loading. It totals every listed exercise, so it resets when the list changes.
+    /// Last seven days across all exercises, independent of the selected program.
     var weeklyVolume: Double?
 }
 
@@ -69,17 +72,15 @@ struct ExerciseProgressMetrics {
 final class ProgressViewModel {
     /// Loads every set for an exercise, the input for its detail screen's metrics.
     typealias MetricsLoader = @MainActor (UUID, ModelContext) throws -> [LoggedSet]
-    /// Loads the overview's stats for the listed exercises, off the main actor.
+    /// Loads stats for the planned exercises and all saved history off the main actor.
     typealias StatsLoader = @Sendable (_ exerciseIDs: [UUID], ModelContainer, _ now: Date) throws -> ProgressOverviewStats
 
     private static let logger = Logger(subsystem: "com.matthewstone.liftly", category: "Progress")
 
     var timeRange: TimeRange = .threeMonths
     var overview = ProgressOverview()
-    /// Whether `showExercises` has listed the exercises, so Progress doesn't show an empty
-    /// state before it first runs.
-    private(set) var hasLoadedOverview = false
     var exerciseMetrics = ExerciseProgressMetrics()
+    private(set) var metricsLoadFailed = false
     @ObservationIgnored private var allSetsAscending: [LoggedSet] = []
     @ObservationIgnored private var isShowingExerciseDetail = false
     @ObservationIgnored private let commandRunner: PersistenceCommandRunner
@@ -142,71 +143,65 @@ final class ProgressViewModel {
             }
         }
 
-        let programExercises = exercisesByID.values.sorted {
-            let nameComparison = $0.name.localizedCaseInsensitiveCompare($1.name)
-            if nameComparison != .orderedSame {
-                return nameComparison == .orderedAscending
-            }
-            return $0.id.uuidString < $1.id.uuidString
-        }
+        let programExercises = exercisesByID.values.sorted(by: Self.byName)
         let exerciseIDs = programExercises.map(\.id)
         let listedIDs = Set(exerciseIDs)
-
         var next = overview
-        if Set(overview.programExercises.map(\.id)) != listedIDs {
-            next.weeklyVolume = nil
-        }
+        // Reclassify cached rows immediately when a program changes. The next
+        // successful stats load adds new history and drops exercises with no sets.
+        next.otherExercises = (overview.programExercises + overview.otherExercises).filter {
+            $0.modelContext != nil && !$0.isDeleted && !listedIDs.contains($0.id)
+                && (overview.summariesByExerciseID[$0.id]?.setCount ?? 0) > 0
+        }.sorted(by: Self.byName)
         next.programExercises = programExercises
-        next.summariesByExerciseID = overview.summariesByExerciseID.filter { listedIDs.contains($0.key) }
+        next.summariesByExerciseID = overview.summariesByExerciseID.filter {
+            listedIDs.contains($0.key) || $0.value.setCount > 0
+        }
         overview = next
-        hasLoadedOverview = true
         return exerciseIDs
     }
 
-    /// Loads PR weights, set counts, and the week's volume off the main actor, then fills
-    /// them in for the exercises still listed. A failed load keeps earlier stats and shows
-    /// the rest as empty, so no row is left loading.
+    private static func byName(_ lhs: Exercise, _ rhs: Exercise) -> Bool {
+        let comparison = lhs.name.localizedCaseInsensitiveCompare(rhs.name)
+        return comparison == .orderedSame ? lhs.id.uuidString < rhs.id.uuidString : comparison == .orderedAscending
+    }
+
+    /// Even with no active program, completed sets remain reachable. Only IDs
+    /// and numbers cross contexts. Navigation uses main-context exercises.
     @MainActor
     func refreshStats(for exerciseIDs: [UUID], modelContainer: ModelContainer, now: Date = Date()) async {
-        guard !exerciseIDs.isEmpty else { return }
         let signpostState = PerformanceSignposts.signposter.beginInterval("Progress stats")
         defer { PerformanceSignposts.signposter.endInterval("Progress stats", signpostState) }
 
         let loader = statsLoader
         do {
-            let stats = try await Task.detached(priority: .userInitiated) {
+            let task = Task.detached(priority: .userInitiated) {
                 try loader(exerciseIDs, modelContainer, now)
-            }.value
-            guard !Task.isCancelled else { return }
-
-            let listedIDs = Set(overview.programExercises.map(\.id))
-            var next = overview
-            next.summariesByExerciseID.merge(
-                stats.summariesByExerciseID.filter { listedIDs.contains($0.key) }
-            ) { _, loaded in loaded }
-            // The volume covers exactly the exercises it loaded for.
-            if Set(exerciseIDs) == listedIDs {
-                next.weeklyVolume = stats.weeklyVolume
             }
+            let stats = try await withTaskCancellationHandler {
+                try await task.value
+            } onCancel: { task.cancel() }
+            guard !Task.isCancelled, exerciseIDs == overview.programExercises.map(\.id) else { return }
+
+            let otherIDs = Array(Set(stats.summariesByExerciseID.keys).subtracting(exerciseIDs))
+            let otherExercises = otherIDs.isEmpty ? [] : try modelContainer.mainContext.fetch(
+                FetchDescriptor<Exercise>(predicate: #Predicate { otherIDs.contains($0.id) })
+            )
+            var next = overview
+            next.otherExercises = otherExercises.sorted(by: Self.byName)
+            next.summariesByExerciseID = stats.summariesByExerciseID
+            next.weeklyVolume = stats.weeklyVolume
+            next.loadFailed = false
             overview = next
         } catch {
+            guard !Task.isCancelled, exerciseIDs == overview.programExercises.map(\.id) else { return }
             Self.logger.error("Failed to refresh progress stats: \(String(describing: error), privacy: .public)")
-            guard !Task.isCancelled else { return }
-
-            var next = overview
-            for exercise in overview.programExercises where next.summariesByExerciseID[exercise.id] == nil {
-                next.summariesByExerciseID[exercise.id] = ExerciseProgressSummary()
-            }
-            if next.weeklyVolume == nil {
-                next.weeklyVolume = 0
-            }
-            overview = next
+            overview.loadFailed = true
         }
     }
 
-    /// Counts each exercise's sets and finds its heaviest, then totals the last 7 days'
-    /// volume for those exercises, in a context of its own. Runs off the main actor, so it
-    /// and everything it calls are `nonisolated`.
+    /// One batched background pass discovers history without faulting each
+    /// exercise's entire relationship or issuing separate queries per exercise.
     nonisolated static func loadOverviewStats(
         for exerciseIDs: [UUID],
         in modelContainer: ModelContainer,
@@ -214,53 +209,30 @@ final class ProgressViewModel {
     ) throws -> ProgressOverviewStats {
         let context = ModelContext(modelContainer)
         var stats = ProgressOverviewStats()
-        stats.summariesByExerciseID.reserveCapacity(exerciseIDs.count)
-
-        for exerciseID in exerciseIDs {
-            let exercisePredicate = #Predicate<LoggedSet> { set in
-                set.exercise?.id == exerciseID
-            }
-            let setCount = try context.fetchCount(
-                FetchDescriptor<LoggedSet>(predicate: exercisePredicate)
-            )
-
-            let personalRecordPredicate = #Predicate<LoggedSet> { set in
-                set.exercise?.id == exerciseID && set.weight > 0
-            }
-            var personalRecordDescriptor = FetchDescriptor<LoggedSet>(
-                predicate: personalRecordPredicate,
-                sortBy: [
-                    SortDescriptor(\LoggedSet.weight, order: .reverse),
-                    SortDescriptor(\LoggedSet.completedAt)
-                ]
-            )
-            personalRecordDescriptor.fetchLimit = 1
-            let prWeight = try context.fetch(personalRecordDescriptor).first?.weight ?? 0
-
-            stats.summariesByExerciseID[exerciseID] = ExerciseProgressSummary(
-                prWeight: prWeight,
-                setCount: setCount
-            )
-        }
-
-        let activeExerciseIDs = Set(exerciseIDs)
+        for id in exerciseIDs { stats.summariesByExerciseID[id] = ExerciseProgressSummary() }
         let oneWeekAgo = Calendar.current.date(byAdding: .day, value: -7, to: now) ?? now
-        let weeklyDescriptor = FetchDescriptor<LoggedSet>(
-            predicate: #Predicate<LoggedSet> { set in
-                set.completedAt >= oneWeekAgo
-            }
-        )
-        stats.weeklyVolume = try context.fetch(weeklyDescriptor).reduce(0) { total, set in
-            guard let exerciseID = set.exercise?.id,
-                  activeExerciseIDs.contains(exerciseID) else {
-                return total
-            }
-            return total + set.volume
+        try context.enumerate(FetchDescriptor<LoggedSet>(), batchSize: 500) { set in
+            try Task.checkCancellation()
+            if (oneWeekAgo...now).contains(set.completedAt) { stats.weeklyVolume += set.volume }
+            guard let id = set.exercise?.id else { return }
+            var summary = stats.summariesByExerciseID[id] ?? ExerciseProgressSummary()
+            summary.setCount += 1
+            summary.prWeight = max(summary.prWeight, set.weight)
+            stats.summariesByExerciseID[id] = summary
         }
         return stats
     }
 
+    /// Look beyond both the current time range and the recent-sets preview.
+    func quickLogPrefill(excluding pendingIDs: Set<UUID>) -> LoggedSet? {
+        guard !metricsLoadFailed else { return nil }
+        return allSetsAscending.last {
+            $0.modelContext != nil && !$0.isDeleted && !pendingIDs.contains($0.id)
+        }
+    }
+
     func refreshExerciseMetrics(with sets: [LoggedSet]) {
+        metricsLoadFailed = false
         let ordered = Self.historyNewestFirst(sets).reversed()
         allSetsAscending = Array(ordered)
         exerciseMetrics.personalRecord = personalRecord(for: allSetsAscending)
@@ -276,10 +248,17 @@ final class ProgressViewModel {
         }
     }
 
-    func refreshExerciseMetrics(for exercise: Exercise, context: ModelContext) {
+    func refreshExerciseMetrics(for exercise: Exercise, context: ModelContext, mayHaveDeletions: Bool = false) {
         do {
             refreshExerciseMetrics(with: try metricsLoader(exercise.id, context))
         } catch {
+            // A committed deletion may have invalidated even a covered screen's
+            // cached PR, latest set, chart input and recent rows.
+            if mayHaveDeletions || allSetsAscending.contains(where: { $0.modelContext == nil || $0.isDeleted }) {
+                allSetsAscending = []
+                exerciseMetrics = ExerciseProgressMetrics()
+            }
+            metricsLoadFailed = true
             Self.logger.error("Failed to refresh exercise metrics: \(String(describing: error), privacy: .public)")
         }
     }
@@ -320,7 +299,7 @@ final class ProgressViewModel {
     func handleCommittedChange(_ notification: Notification, exercise: Exercise, context: ModelContext) {
         guard LoggedSetChange.affects(exercise.id, notification: notification) else { return }
         if LoggedSetChange.removedSets(notification) {
-            refreshExerciseMetrics(for: exercise, context: context)
+            refreshExerciseMetrics(for: exercise, context: context, mayHaveDeletions: true)
         } else {
             refreshVisibleExerciseMetrics(for: exercise, context: context)
         }
@@ -447,18 +426,7 @@ final class ProgressViewModel {
     /// Marks the preferred set in each rep-count bucket as its personal record.
     static func recalculatePersonalRecords(in sets: [LoggedSet], repCounts: [Int]) {
         for reps in Set(repCounts) {
-            let bucketSets = sets.filter { $0.reps == reps }
-            var bestSet: LoggedSet?
-            for set in bucketSets where isPreferredPersonalRecordCandidate(set, over: bestSet) {
-                bestSet = set
-            }
-
-            for set in bucketSets {
-                let shouldBePersonalRecord = set.id == bestSet?.id
-                if set.isPersonalRecord != shouldBePersonalRecord {
-                    set.isPersonalRecord = shouldBePersonalRecord
-                }
-            }
+            markPersonalRecord(in: sets.filter { $0.reps == reps })
         }
     }
 
@@ -556,6 +524,27 @@ nonisolated func isPreferredPersonalRecordCandidate(_ candidate: LoggedSet, over
     return candidate.id.uuidString < current.id.uuidString
 }
 
+/// Flags the preferred set of one exercise's rep-count bucket as its only personal record.
+/// Set commands, startup maintenance, and the backfill all rank records through it.
+/// - Returns: Whether any flag changed.
+@discardableResult
+nonisolated func markPersonalRecord(in bucket: [LoggedSet]) -> Bool {
+    var bestSet: LoggedSet?
+    for set in bucket where isPreferredPersonalRecordCandidate(set, over: bestSet) {
+        bestSet = set
+    }
+
+    var didChange = false
+    for set in bucket {
+        let shouldBePersonalRecord = set.id == bestSet?.id
+        if set.isPersonalRecord != shouldBePersonalRecord {
+            set.isPersonalRecord = shouldBePersonalRecord
+            didChange = true
+        }
+    }
+    return didChange
+}
+
 @ModelActor
 actor PersonalRecordBackfillActor {
     private static let logger = Logger(
@@ -563,44 +552,53 @@ actor PersonalRecordBackfillActor {
         category: "StartupMaintenance"
     )
 
-    /// One-time backfill: marks the correct PR set per exercise per rep count.
-    /// - Parameter defaults: Where completion is recorded. Tests pass their own.
-    func backfillIfNeeded(defaults: UserDefaults = .standard) {
-        guard !defaults.bool(forKey: "prBackfillComplete") else { return }
-        let descriptor = FetchDescriptor<LoggedSet>(
-            sortBy: [SortDescriptor(\LoggedSet.completedAt)]
-        )
+    /// The initial backfill and later sync repairs use the same pass. Only a successful
+    /// backfill marks the migration complete, even if this store is empty.
+    /// A nil result means the backfill was already done, so startup should run sync repair.
+    @discardableResult
+    func backfillIfNeeded(defaults: UserDefaults = .standard) -> Set<UUID>? {
+        guard !defaults.bool(forKey: "prBackfillComplete") else { return nil }
+        let changed = repairSyncedData()
+        guard let changed else { return [] }
+        defaults.set(true, forKey: "prBackfillComplete")
+        return changed
+    }
 
+    /// An import can leave zero, one incorrect, or multiple flags. Inspect all sets in
+    /// batches, retaining only the winner and existing flags per exercise and rep count.
+    /// Also resolve active-program conflicts in the same save. A fresh context sees
+    /// imports that arrived since this actor's previous pass.
+    /// Returns changed exercise IDs after saving, or nil on failure.
+    @discardableResult
+    func repairSyncedData() -> Set<UUID>? {
+        let context = ModelContext(modelContainer)
+        context.autosaveEnabled = false
         do {
-            let sets = try modelContext.fetch(descriptor)
-            var winnersByKey: [PersonalRecordKey: LoggedSet] = [:]
-
-            for set in sets where set.weight > 0 {
-                guard let exerciseID = set.exercise?.id else { continue }
+            var winners: [PersonalRecordKey: LoggedSet] = [:]
+            var flagged: [PersonalRecordKey: [LoggedSet]] = [:]
+            try context.enumerate(FetchDescriptor<LoggedSet>(), batchSize: 500) { set in
+                guard let exerciseID = set.exercise?.id else { return }
                 let key = PersonalRecordKey(exerciseID: exerciseID, reps: set.reps)
-                if isPreferredPersonalRecordCandidate(set, over: winnersByKey[key]) {
-                    winnersByKey[key] = set
+                if isPreferredPersonalRecordCandidate(set, over: winners[key]) {
+                    winners[key] = set
                 }
+                if set.isPersonalRecord { flagged[key, default: []].append(set) }
             }
 
-            var didChange = false
-            for set in sets {
-                guard let exerciseID = set.exercise?.id else { continue }
-                let key = PersonalRecordKey(exerciseID: exerciseID, reps: set.reps)
-                let shouldBePersonalRecord = set.weight > 0 && winnersByKey[key]?.id == set.id
-                if set.isPersonalRecord != shouldBePersonalRecord {
-                    set.isPersonalRecord = shouldBePersonalRecord
-                    didChange = true
-                }
+            var changed: Set<UUID> = []
+            for (key, winner) in winners where !winner.isPersonalRecord {
+                flagged[key, default: []].append(winner)
             }
-
-            if didChange {
-                try modelContext.save()
+            for (key, candidates) in flagged where markPersonalRecord(in: candidates) {
+                changed.insert(key.exerciseID)
             }
-            defaults.set(true, forKey: "prBackfillComplete")
+            try ProgramActivation.reconcile(in: context)
+            if context.hasChanges { try context.save() }
+            return changed
         } catch {
-            modelContext.rollback()
-            Self.logger.error("Personal record backfill failed: \(String(describing: error), privacy: .public)")
+            context.rollback()
+            Self.logger.error("Sync repair failed: \(String(describing: error), privacy: .public)")
+            return nil
         }
     }
 }

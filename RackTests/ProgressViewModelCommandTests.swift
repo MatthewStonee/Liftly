@@ -429,14 +429,13 @@ struct ProgressViewModelCommandTests {
         // Each exercise once, by name, without a pending day's or pending entry's exercises.
         #expect(viewModel.overview.programExercises.map(\.name) == ["Bench Press", "Squat"])
         #expect(listedIDs == [bench.id, squat.id])
-        #expect(viewModel.hasLoadedOverview)
         #expect(viewModel.overview.summariesByExerciseID.isEmpty)
         #expect(viewModel.overview.weeklyVolume == nil)
     }
 
-    @Test func overviewWithoutExercisesIsKnownRightAway() throws {
+    @Test func noPlannedExercisesStillNeedsAHistoryLoad() throws {
         #expect(viewModel.showExercises(of: nil).isEmpty)
-        #expect(viewModel.hasLoadedOverview)
+        #expect(viewModel.overview.weeklyVolume == nil)
 
         let program = try Fixtures.savedProgram(in: context, isActive: true, workoutNames: ["Day A"])
         #expect(viewModel.showExercises(of: program).isEmpty)
@@ -459,8 +458,10 @@ struct ProgressViewModelCommandTests {
 
         #expect(viewModel.overview.summariesByExerciseID[bench.id] == ExerciseProgressSummary(prWeight: 120, setCount: 2))
         #expect(viewModel.overview.summariesByExerciseID[squat.id] == ExerciseProgressSummary())
-        // Only this week's sets of listed exercises count: 5 × 100.
-        #expect(viewModel.overview.weeklyVolume == 500)
+        #expect(viewModel.overview.otherExercises.map(\.id) == [curl.id])
+        #expect(viewModel.overview.summariesByExerciseID[curl.id]?.setCount == 1)
+        // Weekly volume includes both bench and curl, regardless of the plan.
+        #expect(viewModel.overview.weeklyVolume == 1_000)
     }
 
     @Test func relistingKeepsStatsForExercisesStillListed() async throws {
@@ -478,14 +479,14 @@ struct ProgressViewModelCommandTests {
         #expect(viewModel.overview.summariesByExerciseID.count == 2)
         #expect(viewModel.overview.weeklyVolume == 500)
 
-        // Dropping one keeps the other's stats; the volume waits for the next load.
+        // Dropping one leaves the other stats and all-exercise volume intact.
         viewModel.showExercises(of: program, excludingPlannedIDs: [squatEntry.id])
         #expect(viewModel.overview.programExercises.map(\.id) == [bench.id])
         #expect(Array(viewModel.overview.summariesByExerciseID.keys) == [bench.id])
-        #expect(viewModel.overview.weeklyVolume == nil)
+        #expect(viewModel.overview.weeklyVolume == 500)
     }
 
-    @Test func failedStatsLoadLeavesNoRowLoading() async throws {
+    @Test func failedStatsLoadDoesNotFabricateZeroes() async throws {
         let program = try Fixtures.savedProgram(in: context, isActive: true, workoutNames: ["Day A"])
         let day = try #require(program.sortedWorkouts.first)
         let bench = try Fixtures.savedExercise(in: context)
@@ -494,8 +495,97 @@ struct ProgressViewModelCommandTests {
 
         await screen.refreshStats(for: screen.showExercises(of: program), modelContainer: container)
 
-        #expect(screen.overview.summariesByExerciseID[bench.id] == ExerciseProgressSummary())
-        #expect(screen.overview.weeklyVolume == 0)
+        #expect(screen.overview.loadFailed)
+        #expect(screen.overview.summariesByExerciseID[bench.id] == nil)
+        #expect(screen.overview.weeklyVolume == nil)
+    }
+
+    @Test func historySurvivesRemovingTheLastPlanAndHavingNoProgram() async throws {
+        let program = try Fixtures.savedProgram(in: context, isActive: true, workoutNames: ["Push"])
+        let exercise = try Fixtures.savedExercise(in: context)
+        let planned = try plan(exercise, in: #require(program.sortedWorkouts.first))
+        let set = try savedSet(exercise, reps: 5, weight: 100, daysAgo: 1, isRecord: true)
+        let batch = DeletionCoordinator(context: context, alertCenter: PersistenceAlertCenter())
+        batch.request(planned)
+        batch.commitPendingNow()
+        for active in [program, nil] {
+            let screen = ProgressViewModel()
+            await screen.refreshStats(for: screen.showExercises(of: active), modelContainer: container)
+            #expect(screen.overview.programExercises.isEmpty)
+            #expect(screen.overview.otherExercises == [exercise])
+            #expect(screen.overview.weeklyVolume == 500)
+        }
+        batch.request(set)
+        batch.commitPendingNow()
+        await viewModel.refreshStats(for: viewModel.showExercises(of: nil), modelContainer: container)
+        #expect(!viewModel.overview.hasExercises)
+        #expect(viewModel.overview.weeklyVolume == 0)
+    }
+
+    @Test func failedRefreshRetainsStatsUntilSuccessfulRetry() async throws {
+        let exercise = try Fixtures.savedExercise(in: context)
+        _ = try savedSet(exercise, reps: 5, weight: 100, daysAgo: 1, isRecord: true)
+        let now = Date.now
+        let screen = ProgressViewModel(statsLoader: { ids, store, time in
+            if time == now { throw InjectedSaveFailure() }
+            return try ProgressViewModel.loadOverviewStats(for: ids, in: store, now: time)
+        })
+        await screen.refreshStats(for: [], modelContainer: container, now: now.addingTimeInterval(-1))
+        await screen.refreshStats(for: [], modelContainer: container, now: now)
+        #expect(screen.overview.loadFailed)
+        #expect(screen.overview.weeklyVolume == 500)
+        #expect(screen.overview.otherExercises == [exercise])
+        #expect(screen.overview.summariesByExerciseID[exercise.id]?.prWeight == 100)
+        await screen.refreshStats(for: [], modelContainer: container, now: now.addingTimeInterval(1))
+        #expect(!screen.overview.loadFailed)
+    }
+
+    @Test func quickLogSkipsPendingSetsEvenOutsidePreviewAndRestoresOnUndo() throws {
+        let exercise = try Fixtures.savedExercise(in: context)
+        let older = try savedSet(exercise, reps: 8, weight: 100, daysAgo: 150, isRecord: true)
+        let latest = try savedSet(exercise, reps: 5, weight: 1000, daysAgo: 1, isRecord: true)
+        let batch = DeletionCoordinator(context: context, alertCenter: PersistenceAlertCenter())
+        viewModel.exerciseDetailAppeared(exercise, context: context)
+        func prefill() -> LoggedSet? {
+            viewModel.quickLogPrefill(excluding: batch.pendingLoggedSetIDs(for: exercise.id))
+        }
+        batch.request(latest)
+        #expect(prefill() == older)
+        batch.request(older)
+        #expect(prefill() == nil)
+        batch.undo()
+        #expect(prefill() == latest)
+    }
+
+    @Test func failedDeletionRefreshClearsAllReferencesAndRetryRecovers() throws {
+        let exercise = try Fixtures.savedExercise(in: context)
+        let kept = try savedSet(exercise, reps: 5, weight: 100, daysAgo: 2, isRecord: false)
+        let deleted = try savedSet(exercise, reps: 5, weight: 110, daysAgo: 1, isRecord: true)
+        let failure = SaveSwitch()
+        let screen = ProgressViewModel(metricsLoader: { id, context in
+            if failure.isFailing { throw InjectedSaveFailure() }
+            return try ProgressViewModel.fetchExerciseSets(id, in: context)
+        })
+        screen.exerciseDetailAppeared(exercise, context: context)
+        screen.exerciseDetailDisappeared()
+        failure.isFailing = true
+        try deleteAfterUndoWindow(deleted)
+        let notification = Notification(name: LoggedSetChange.didCommit, userInfo: [
+            LoggedSetChange.exerciseIDsKey: Set([exercise.id]), LoggedSetChange.removedSetsKey: true
+        ])
+        screen.handleCommittedChange(notification, exercise: exercise, context: context)
+        #expect(screen.metricsLoadFailed)
+        #expect(screen.exerciseMetrics.latestSet == nil)
+        #expect(screen.exerciseMetrics.personalRecord == nil)
+        #expect(screen.quickLogPrefill(excluding: []) == nil)
+        screen.updateTimeRange(.allTime)
+        #expect(screen.exerciseMetrics.recentSets.isEmpty)
+        #expect(screen.exerciseMetrics.chartPoints.isEmpty)
+        failure.isFailing = false
+        screen.refreshExerciseMetrics(for: exercise, context: context)
+        #expect(!screen.metricsLoadFailed)
+        #expect(screen.exerciseMetrics.latestSet == kept)
+        #expect(screen.exerciseMetrics.personalRecord == kept)
     }
 
     // MARK: Helpers

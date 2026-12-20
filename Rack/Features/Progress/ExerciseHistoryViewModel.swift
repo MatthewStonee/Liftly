@@ -6,7 +6,6 @@ import OSLog
 struct HistoryPageRequest {
     let exerciseID: UUID
     let cutoff: Date
-    let offset: Int
     let limit: Int
     let excludedPendingDeletionIDs: [UUID]
 }
@@ -43,6 +42,8 @@ final class ExerciseHistoryViewModel {
     /// The row the list is scrolled to. The view binds it to `scrollPosition(id:)`.
     var scrollAnchorID: UUID?
     @ObservationIgnored private var cutoff: Date = .distantPast
+    // Snapshot before a deletion can invalidate a row's SwiftData backing.
+    @ObservationIgnored private var loadedIDs: [UUID] = []
     @ObservationIgnored private var loadedWindowLimit = pageSize
     @ObservationIgnored private var retryOperation: RetryOperation?
     @ObservationIgnored private var displacedAnchor: DisplacedAnchor?
@@ -96,6 +97,7 @@ final class ExerciseHistoryViewModel {
             ?? .distantPast
         loadedWindowLimit = Self.pageSize
         rows = []
+        loadedIDs = []
         hasMore = false
         hasAnyHistory = false
         initialError = nil
@@ -109,22 +111,10 @@ final class ExerciseHistoryViewModel {
 
     func loadMore(exerciseID: UUID, context: ModelContext, excluding excludedIDs: Set<UUID>) {
         guard hasMore else { return }
-        let request = request(
-            exerciseID: exerciseID,
-            offset: rows.count,
-            limit: Self.pageSize,
-            excluding: excludedIDs
-        )
-        do {
-            let page = try pageLoader(request, context)
-            rows += page.rows
-            hasMore = page.hasMore
-            inlineError = nil
-            retryOperation = nil
-            loadedWindowLimit += Self.pageSize
-        } catch {
-            record(error, operation: .loadMore)
-        }
+        // Fetch the expanded prefix in one query. Appending by offset could duplicate
+        // or skip rows when an import changes the order before its notification arrives.
+        fetchWindow(exerciseID: exerciseID, context: context, excluding: excludedIDs,
+                    initial: false, expanding: true)
     }
 
     /// Requeries only the visible window. Its cutoff stays fixed until the range is reset.
@@ -156,27 +146,33 @@ final class ExerciseHistoryViewModel {
         exerciseID: UUID,
         context: ModelContext,
         excluding excludedIDs: Set<UUID>,
-        initial: Bool
+        initial: Bool,
+        expanding: Bool = false
     ) {
-        let request = request(
+        let request = HistoryPageRequest(
             exerciseID: exerciseID,
-            offset: 0,
-            limit: loadedWindowLimit,
-            excluding: excludedIDs
+            cutoff: cutoff,
+            limit: loadedWindowLimit + (expanding ? Self.pageSize : 0),
+            excludedPendingDeletionIDs: Array(excludedIDs)
         )
         do {
             let page = try pageLoader(request, context)
-            let previousIDs = rows.map(\.id)
+            let previousIDs = loadedIDs
+            loadedWindowLimit = request.limit
+            loadedIDs = page.rows.map(\.id)
             rows = page.rows
             hasMore = page.hasMore
             hasAnyHistory = page.hasAnyHistory
             initialError = nil
             inlineError = nil
             retryOperation = nil
-            updateAnchor(previousIDs: previousIDs, currentIDs: rows.map(\.id), pendingIDs: excludedIDs)
+            updateAnchor(previousIDs: previousIDs, currentIDs: loadedIDs, pendingIDs: excludedIDs)
         } catch {
             if initial { initialError = .failed(String(describing: error)) }
-            else { record(error, operation: .refresh) }
+            else {
+                rows.removeAll { $0.modelContext == nil || $0.isDeleted }
+                record(error, operation: expanding ? .loadMore : .refresh)
+            }
         }
     }
 
@@ -228,21 +224,6 @@ final class ExerciseHistoryViewModel {
         scrollAnchorID = id
     }
 
-    private func request(
-        exerciseID: UUID,
-        offset: Int,
-        limit: Int,
-        excluding excludedIDs: Set<UUID>
-    ) -> HistoryPageRequest {
-        HistoryPageRequest(
-            exerciseID: exerciseID,
-            cutoff: cutoff,
-            offset: offset,
-            limit: limit,
-            excludedPendingDeletionIDs: Array(excludedIDs)
-        )
-    }
-
     private func record(_ error: Error, operation: RetryOperation) {
         Self.logger.error("Failed to load history: \(String(describing: error), privacy: .public)")
         inlineError = .failed(String(describing: error))
@@ -267,12 +248,11 @@ final class ExerciseHistoryViewModel {
                 SortDescriptor(\LoggedSet.id)
             ]
         )
-        descriptor.fetchOffset = request.offset
         descriptor.fetchLimit = request.limit + 1
         let fetched = try context.fetch(descriptor)
         let rows = Array(fetched.prefix(request.limit))
         let hasAnyHistory: Bool
-        if request.offset == 0 && rows.isEmpty {
+        if rows.isEmpty {
             hasAnyHistory = try context.fetchCount(FetchDescriptor<LoggedSet>(
                 predicate: #Predicate<LoggedSet> { $0.exercise?.id == exerciseID }
             )) > 0

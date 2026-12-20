@@ -107,17 +107,23 @@ final class AppDataStore {
 }
 
 extension AppDataStore {
-    static let schema = Schema([
+    /// Every persisted model, for the schema and the CloudKit schema initializer.
+    static let modelTypes: [any PersistentModel.Type] = [
         Program.self,
         WorkoutTemplate.self,
         PlannedExercise.self,
         Exercise.self,
         WorkoutSession.self,
         LoggedSet.self
-    ])
+    ]
+
+    static let schema = Schema(modelTypes)
 
     static func openAppContainer(_ kind: PersistentStoreKind) throws -> ModelContainer {
         #if DEBUG
+        if kind == .cloudKit {
+            DebugCloudKitSchema.initializeIfRequested()
+        }
         try DebugPersistenceFaults.consumeStoreOpenFailure()
         #endif
         let configuration = ModelConfiguration(
@@ -134,14 +140,30 @@ extension AppDataStore {
     }
 
     /// Deferred maintenance that runs in background contexts once the store is open.
-    static func performStartupMaintenance(container: ModelContainer) async {
+    static func performStartupMaintenance(container: ModelContainer, repairs: PersonalRecordBackfillActor) async {
         let maintenanceActor = ExerciseLibraryMaintenanceActor(modelContainer: container)
         guard await maintenanceActor.performMaintenance() else {
             logger.error("Deferred startup maintenance failed; personal record backfill was not started.")
             return
         }
 
-        let backfillActor = PersonalRecordBackfillActor(modelContainer: container)
-        await backfillActor.backfillIfNeeded()
+        if let changed = await repairs.backfillIfNeeded() {
+            LoggedSetChange.publish(exerciseIDs: changed)
+        } else {
+            await repairAfterImport(repairs)
+        }
     }
+
+    static func repairAfterImport(_ repairs: PersonalRecordBackfillActor) async {
+        if let changed = await repairs.repairSyncedData() {
+            LoggedSetChange.publish(exerciseIDs: changed)
+        }
+    }
+}
+
+extension Notification.Name {
+    /// Core Data's `NSPersistentStoreRemoteChange`, posted off the main thread when an
+    /// iCloud import or another process changes the store. SwiftData's `didSave` doesn't
+    /// cover those changes.
+    static let persistentStoreRemoteChange = Notification.Name("NSPersistentStoreRemoteChangeNotification")
 }

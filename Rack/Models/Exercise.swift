@@ -61,21 +61,6 @@ enum MuscleGroup: String, Codable, CaseIterable {
         case .fullBody:   return Color(red: 0.60, green: 0.60, blue: 0.65)
         }
     }
-
-    var sfSymbol: String {
-        switch self {
-        case .chest: return "figure.strengthtraining.functional"
-        case .back: return "figure.strengthtraining.traditional"
-        case .shoulders: return "figure.arms.open"
-        case .biceps, .triceps: return "dumbbell.fill"
-        case .quads: return "figure.run"
-        case .hamstrings: return "figure.gymnastics"
-        case .glutes: return "figure.squats"
-        case .calves: return "figure.step.training"
-        case .core: return "figure.core.training"
-        case .fullBody: return "figure.mixed.cardio"
-        }
-    }
 }
 
 enum Equipment: String, Codable, CaseIterable {
@@ -87,17 +72,4 @@ enum Equipment: String, Codable, CaseIterable {
     case kettlebell = "Kettlebell"
     case resistanceBand = "Resistance Band"
     case other = "Other"
-
-    var sfSymbol: String {
-        switch self {
-        case .barbell: return "scalemass.fill"
-        case .dumbbell: return "dumbbell.fill"
-        case .machine: return "gearshape.2.fill"
-        case .cable: return "arrow.up.and.down.and.arrow.left.and.right"
-        case .bodyweight: return "figure.stand"
-        case .kettlebell: return "circle.fill"
-        case .resistanceBand: return "minus.circle"
-        case .other: return "questionmark.circle"
-        }
-    }
 }
