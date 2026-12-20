@@ -112,56 +112,15 @@ struct ExerciseHistoryViewModelTests {
             for: ids[1], previousIDs: ids, currentIDs: []) == nil)
     }
 
-    @Test func anchorFollowsTheNextRowAndUndoBringsTheUserBack() throws {
-        let (container, exercise) = try historyFixture(rowCount: 52)
-        let context = container.mainContext
-        let coordinator = pendingDeletionCoordinator(for: context)
-        let model = ExerciseHistoryViewModel()
-        model.loadInitial(exerciseID: exercise.id, context: context, excluding: [])
-        let anchored = model.rows[10]
-        let next = model.rows[11]
-        model.scrollAnchorID = anchored.id
-
-        coordinator.request(anchored)
-        model.refresh(exerciseID: exercise.id, context: context,
-                      excluding: coordinator.pendingLoggedSetIDs(for: exercise.id))
-        #expect(!model.rows.contains { $0.id == anchored.id })
-        #expect(model.scrollAnchorID == next.id)
-
-        coordinator.undo()
-        model.refresh(exerciseID: exercise.id, context: context,
-                      excluding: coordinator.pendingLoggedSetIDs(for: exercise.id))
-        #expect(model.scrollAnchorID == anchored.id)
-    }
-
-    @Test func scrollingAwayBeforeUndoKeepsTheUsersNewPlace() throws {
-        let (container, exercise) = try historyFixture(rowCount: 52)
-        let context = container.mainContext
-        let coordinator = pendingDeletionCoordinator(for: context)
-        let model = ExerciseHistoryViewModel()
-        model.loadInitial(exerciseID: exercise.id, context: context, excluding: [])
-        let anchored = model.rows[10]
-        model.scrollAnchorID = anchored.id
-
-        coordinator.request(anchored)
-        model.refresh(exerciseID: exercise.id, context: context,
-                      excluding: coordinator.pendingLoggedSetIDs(for: exercise.id))
-        let elsewhere = model.rows[30]
-        model.scrollAnchorID = elsewhere.id // The user scrolled on.
-
-        coordinator.undo()
-        model.refresh(exerciseID: exercise.id, context: context,
-                      excluding: coordinator.pendingLoggedSetIDs(for: exercise.id))
-        #expect(model.scrollAnchorID == elsewhere.id)
-    }
-
-    @Test(arguments: [2, 3])
-    func undoAfterConsecutiveDeletionsRestoresTheOriginalAnchor(deletions: Int) throws {
+    @Test(arguments: [1, 2, 3])
+    func undoRestoresTheOriginalAnchor(deletions: Int) throws {
         let history = try HistoryScreenDriver(historyFixture(rowCount: 52))
         history.model.scrollAnchorID = history.loadedIDs[10]
 
         for step in 1...deletions {
+            let deletedID = history.loadedIDs[10 + step - 1]
             try history.deleteAnchoredRow()
+            #expect(!history.model.rows.contains { $0.id == deletedID })
             #expect(history.model.scrollAnchorID == history.loadedIDs[10 + step])
         }
         history.undo()
@@ -231,15 +190,16 @@ struct ExerciseHistoryViewModelTests {
         #expect(history.model.scrollAnchorID == history.loadedIDs[0])
     }
 
-    @Test func scrollingAwayAfterConsecutiveDeletionsKeepsTheUsersNewPlace() throws {
+    @Test(arguments: [1, 2])
+    func scrollingAwayBeforeUndoKeepsTheUsersNewPlace(deletions: Int) throws {
         let history = try HistoryScreenDriver(historyFixture(rowCount: 52))
         history.model.scrollAnchorID = history.loadedIDs[10]
-        try history.deleteAnchoredRow()
-        try history.deleteAnchoredRow()
+        for _ in 0..<deletions { try history.deleteAnchoredRow() }
 
-        history.model.scrollAnchorID = history.loadedIDs[30] // The user scrolled on.
+        let elsewhere = history.model.rows[30].id
+        history.model.scrollAnchorID = elsewhere
         history.undo()
-        #expect(history.model.scrollAnchorID == history.loadedIDs[30])
+        #expect(history.model.scrollAnchorID == elsewhere)
     }
 
     @Test func scrollingAwayBetweenDeletionsRestoresTheLaterRow() throws {
@@ -527,52 +487,25 @@ struct ExerciseHistoryViewModelTests {
     }
 
     @Test func pendingDeletionUndoAndCommitRestoreCorrectRows() throws {
-        let container = try TestStore.makeInMemoryContainer()
-        let context = container.mainContext
-        let exercise = try Fixtures.savedExercise(in: context)
-        var sets: [LoggedSet] = []
-        for index in 0..<52 {
-            let set = LoggedSet(exercise: exercise, reps: 5, weight: Double(index))
-            set.completedAt = Date(timeIntervalSince1970: 1_900_000_000 + Double(index))
-            context.insert(set)
-            sets.append(set)
-        }
-        try context.save()
-        let alerts = PersistenceAlertCenter()
-        let coordinator = DeletionCoordinator(
-            context: context, alertCenter: alerts,
-            sleep: { _ in try await Task.sleep(for: .seconds(3600)) }
-        )
-        let model = ExerciseHistoryViewModel()
-        model.loadInitial(exerciseID: exercise.id, context: context, excluding: [])
-        let first = try #require(model.rows.first)
-        coordinator.request(first)
-        model.refresh(exerciseID: exercise.id, context: context,
-                      excluding: coordinator.pendingLoggedSetIDs(for: exercise.id))
-        #expect(model.rows.count == 50)
-        #expect(!model.rows.contains(where: { $0.id == first.id }))
-        coordinator.undo()
-        model.refresh(exerciseID: exercise.id, context: context,
-                      excluding: coordinator.pendingLoggedSetIDs(for: exercise.id))
-        #expect(model.rows.first?.id == first.id)
+        let history = try HistoryScreenDriver(historyFixture(rowCount: 52))
+        let firstID = try #require(history.loadedIDs.first)
+        history.model.scrollAnchorID = firstID
+        try history.deleteAnchoredRow()
+        #expect(history.model.rows.count == 50)
+        #expect(!history.model.rows.contains { $0.id == firstID })
+        history.undo()
+        #expect(history.model.rows.first?.id == firstID)
 
-        coordinator.request(first)
-        coordinator.expire(generation: try #require(coordinator.generation))
-        model.refresh(exerciseID: exercise.id, context: context, excluding: [])
-        #expect(model.rows.count == 50)
-        #expect(!model.rows.contains(where: { $0.id == first.id }))
-        #expect(try TestStore.savedModels(LoggedSet.self, in: container).count == 51)
+        try history.deleteAnchoredRow()
+        try history.expire()
+        #expect(history.model.rows.count == 50)
+        #expect(!history.model.rows.contains { $0.id == firstID })
+        #expect(try TestStore.savedModels(LoggedSet.self, in: history.container).count == 51)
     }
 
     @Test func failedLaterPageAndRefreshRetainRowsAndRetry() throws {
-        let container = try TestStore.makeInMemoryContainer()
+        let (container, exercise) = try historyFixture(rowCount: 55)
         let context = container.mainContext
-        let exercise = try Fixtures.savedExercise(in: context)
-        for index in 0..<55 {
-            let set = LoggedSet(exercise: exercise, reps: 5, weight: Double(index))
-            context.insert(set)
-        }
-        try context.save()
         let failure = HistoryFailureSwitch()
         var requestCount = 0
         let model = ExerciseHistoryViewModel(pageLoader: { request, context in

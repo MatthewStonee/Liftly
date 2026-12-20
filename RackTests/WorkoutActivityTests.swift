@@ -92,18 +92,19 @@ struct WorkoutActivityTests {
         #expect(throws: WorkoutActivityError.emptyWorkout) { try snapshot.content() }
     }
 
-    @Test func unicodeAndEscapedNamesFitPayloadWithoutEditingModels() throws {
-        workout.name = String(repeating: "\u{0001}💪", count: 2_000)
-        for planned in workout.plannedExercisesList {
-            planned.exercise?.name = String(repeating: "\u{0001}💪", count: 2_000)
-        }
-        let name = workout.name
-        let snapshot = WorkoutActivitySnapshot(workout: workout)
-        let state = try snapshot.content()
+    @Test(arguments: [5, 10])
+    func unicodeAndEscapedNamesFitPayloadWithoutEditingModels(count: Int) throws {
+        try addExercises(until: count)
+        let longName = String(repeating: "\u{0001}💪", count: 2_000)
+        workout.name = longName
+        for planned in workout.plannedExercisesList { planned.exercise?.name = longName }
+        let state = try WorkoutActivitySnapshot(workout: workout).content()
+        #expect(state.exercises.count == count)
         let encoder = JSONEncoder()
         #expect(try encoder.encode(state).count + encoder.encode(WorkoutActivityAttributes(referenceID: UUID())).count <= 3_800)
-        #expect(workout.name == name)
         #expect(state.workoutName.hasSuffix("…"))
+        #expect(workout.name == longName)
+        #expect(workout.sortedExercises.allSatisfy { $0.exercise?.name == longName })
     }
 
     @Test func pageClampingAnchoringAndRangeLabels() throws {
@@ -141,17 +142,6 @@ struct WorkoutActivityTests {
         #expect(coordinator.current?.id == activityID)
         #expect(coordinator.current?.state.workoutID == other.id)
         #expect(client.startCount == 1)
-    }
-
-    @Test func rapidPagingSerializesAcrossActivityKitAwaits() async throws {
-        let coordinator = coordinator()
-        try await coordinator.start(workoutID: workout.id)
-        let id = try #require(coordinator.current?.id)
-        async let first: Void = coordinator.page(activityID: id, direction: 1, visibleCount: 2)
-        async let second: Void = coordinator.page(activityID: id, direction: 1, visibleCount: 2)
-        _ = try await (first, second)
-        #expect(coordinator.current?.state.startingIndex == 4)
-        #expect(coordinator.operationCount == 0)
     }
 
     @Test func pagingUsesNewerRenderAndIgnoresOlderQueuedRender() async throws {
@@ -264,30 +254,24 @@ struct WorkoutActivityTests {
         #expect(largest.capacity == 1)
     }
 
-    @Test func overviewPayloadContainsTenBoundedNamesAndNoTargets() throws {
-        try addExercises(until: 10)
-        workout.name = String(repeating: "\u{0001}💪", count: 2_000)
-        for planned in workout.sortedExercises { planned.exercise?.name = String(repeating: "\u{0001}💪", count: 2_000) }
-        let original = workout.sortedExercises.map { $0.exercise?.name }
-        let state = try WorkoutActivitySnapshot(workout: workout).content()
-        #expect(state.exercises.count == 10)
-        let encoder = JSONEncoder()
-        #expect(try encoder.encode(state).count + encoder.encode(WorkoutActivityAttributes(referenceID: UUID())).count <= 3_800)
-        #expect(workout.sortedExercises.map { $0.exercise?.name } == original)
-    }
-
-    @Test func largerOverflowWindowsAndRapidTapsKeepSavedOrder() async throws {
-        try addExercises(until: 22)
+    @Test(arguments: [5, 22])
+    func rapidPagingSerializesAndKeepsSavedOrder(count: Int) async throws {
+        try addExercises(until: count)
         let coordinator = coordinator()
         try await coordinator.start(workoutID: workout.id)
         let id = try #require(coordinator.current?.id)
-        async let first: Void = coordinator.page(activityID: id, direction: 1, visibleCount: 6)
-        async let second: Void = coordinator.page(activityID: id, direction: 1, visibleCount: 6)
+        let step = count == 5 ? 2 : 6
+        async let first: Void = coordinator.page(activityID: id, direction: 1, visibleCount: step)
+        async let second: Void = coordinator.page(activityID: id, direction: 1, visibleCount: step)
         _ = try await (first, second)
         let state = try #require(coordinator.current?.state)
-        #expect(state.startingIndex == 12 && state.windowStartingIndex == 12)
-        #expect(state.exercises.map(\.name) == (12..<22).map { "Exercise \($0)" })
-        #expect(state.pageAnchorID == workout.sortedExercises[12].id)
+        let start = 2 * step
+        let window = count == 5 ? 0 : start
+        #expect(state.startingIndex == start)
+        #expect(state.windowStartingIndex == window)
+        #expect(state.exercises.map(\.name) == (window..<count).map { "Exercise \($0)" })
+        #expect(state.pageAnchorID == workout.sortedExercises[start].id)
+        #expect(coordinator.operationCount == 0)
     }
 
     @Test func largerTextPagingReachesEveryExerciseAndStaleActivityIDsDoNothing() async throws {

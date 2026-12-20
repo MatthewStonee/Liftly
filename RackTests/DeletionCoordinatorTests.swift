@@ -326,18 +326,6 @@ struct DeletionCoordinatorTests {
         #expect(model.usageByExerciseID.isEmpty)
     }
 
-    @Test func failedBatchRestoresVisibilityAndPersistedModels() throws {
-        let program = try Fixtures.savedProgram(in: context)
-        let saves = SaveSwitch(isFailing: true)
-        let batch = coordinator(runner: saves.runner)
-        batch.request(program)
-        batch.expire(generation: try #require(batch.generation))
-
-        #expect(batch.pendingCount == 0)
-        #expect(try TestStore.savedModels(Program.self, in: container).count == 1)
-        #expect(alerts.currentAlert?.title == "Couldn't Delete Items")
-    }
-
     @Test func frontmostAlertHostPresentsAndAlertsWaitForAcknowledgment() {
         let root = UUID(), sheet = UUID(), nestedSheet = UUID()
         alerts.registerHost(root)
@@ -406,6 +394,7 @@ struct DeletionCoordinatorTests {
     }
 
     @Test func failedMixedBatchRollsBackRowsOrderAndRecords() throws {
+        let other = try Fixtures.savedProgram(in: context, name: "Other")
         let program = try Fixtures.savedProgram(in: context, workoutNames: ["One", "Two", "Three"])
         let exercise = try Fixtures.savedExercise(in: context)
         let record = try Fixtures.savedSet(
@@ -418,11 +407,15 @@ struct DeletionCoordinatorTests {
         )
         let saves = SaveSwitch(isFailing: true)
         let batch = coordinator(runner: saves.runner)
+        batch.request(other)
         batch.request(program.sortedWorkouts[1])
         batch.request(record)
         batch.expire(generation: try #require(batch.generation))
 
         #expect(saves.saveAttempts == 1)
+        #expect(batch.pendingCount == 0)
+        #expect(!batch.isPending(other))
+        #expect(Set(try TestStore.savedModels(Program.self, in: container).map(\.id)) == [program.id, other.id])
         #expect(try TestStore.savedModels(WorkoutTemplate.self, in: container).count == 3)
         #expect(try TestStore.savedModels(LoggedSet.self, in: container).count == 2)
         #expect(program.sortedWorkouts.map(\.orderIndex) == [0, 1, 2])

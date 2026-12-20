@@ -100,18 +100,16 @@ struct WeightInputParsingTests {
 struct WeightDraftTests {
     private let kilograms = WeightInput(unit: .kg, locale: Locale(identifier: "en_US"))
 
-    @Test func unchangedTextKeepsTheExactStoredPounds() {
-        let draft = WeightDraft(input: kilograms, pounds: 100)
-
-        #expect(draft.text == "45.36")
+    @Test(arguments: ["en_US", "de_DE"])
+    func unchangedTextKeepsTheExactStoredPounds(locale: String) {
+        let input = WeightInput(unit: .kg, locale: Locale(identifier: locale))
+        var draft = WeightDraft(input: input, pounds: 100)
+        let expected = locale == "de_DE" ? "45,36" : "45.36"
+        #expect(draft.text == expected)
         // Parsing the rounded display text again would change the stored value.
         #expect(WeightUnit.kg.store(45.36) != 100)
         #expect(draft.resolvedPounds(whenBlank: .required) == .success(100))
-    }
-
-    @Test func whitespaceOnlyChangesCountAsUnchanged() {
-        var draft = WeightDraft(input: kilograms, pounds: 100)
-        draft.text = "  45.36 "
+        draft.text = "  \(expected) "
         #expect(draft.resolvedPounds(whenBlank: .required) == .success(100))
     }
 
@@ -122,13 +120,6 @@ struct WeightDraftTests {
         #expect(draft.resolvedPounds(whenBlank: .required) == .success(WeightUnit.kg.store(50)))
 
         draft.text = "45.36"
-        #expect(draft.resolvedPounds(whenBlank: .required) == .success(100))
-    }
-
-    @Test func decimalCommaDraftKeepsTheExactStoredPounds() {
-        let draft = WeightDraft(input: WeightInput(unit: .kg, locale: Locale(identifier: "de_DE")), pounds: 100)
-
-        #expect(draft.text == "45,36")
         #expect(draft.resolvedPounds(whenBlank: .required) == .success(100))
     }
 
