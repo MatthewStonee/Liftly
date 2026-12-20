@@ -1,9 +1,8 @@
-import SwiftUI
+import Foundation
 import SwiftData
 
-@Observable
-final class ProgramsViewModel {
-    @ObservationIgnored private let commandRunner: PersistenceCommandRunner
+struct ProgramsViewModel {
+    private let commandRunner: PersistenceCommandRunner
 
     init(commandRunner: PersistenceCommandRunner = PersistenceCommandRunner()) {
         self.commandRunner = commandRunner
@@ -54,12 +53,58 @@ final class ProgramsViewModel {
         }
     }
 
+    func reorderWorkouts(
+        in program: Program,
+        orderedIDs: [UUID],
+        context: ModelContext
+    ) -> Result<Void, PersistenceCommandError> {
+        guard !program.isDeleted else { return .failure(.unavailable) }
+        return SiblingOrder.reorder(program.workoutsList, orderedIDs: orderedIDs, in: context, using: commandRunner)
+    }
+
+    func addWorkout(
+        named name: String,
+        to program: Program,
+        context: ModelContext
+    ) -> Result<WorkoutTemplate, PersistenceCommandError> {
+        let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedName.isEmpty else { return .failure(.invalidInput) }
+        guard !program.isDeleted else { return .failure(.unavailable) }
+
+        return commandRunner.performInsert(in: context) { context in
+            context.reloadRelationships(of: program, [\.workouts])
+        } _: { insertionContext in
+            guard let insertionProgram = try insertionContext.existingModel(program) else {
+                throw PersistenceCommandError.unavailable
+            }
+            SiblingOrder.normalize(insertionProgram.workoutsList)
+            let workout = WorkoutTemplate(name: trimmedName, orderIndex: insertionProgram.workoutsList.count)
+            workout.program = insertionProgram
+            insertionContext.insert(workout)
+            return workout
+        }
+    }
+
     func setActive(_ program: Program, context: ModelContext) -> Result<Void, PersistenceCommandError> {
         guard !program.isDeleted else { return .failure(.unavailable) }
 
         return commandRunner.perform(in: context) { context in
             try ProgramActivation.activate(program, in: context)
         }
+    }
+}
+
+// Screen projections exclude pending deletions. Writes and Live Activity snapshots
+// still use the complete persisted relationships until the batch commits.
+extension Program {
+    @MainActor func visibleWorkouts(hiding coordinator: DeletionCoordinator?) -> [WorkoutTemplate] {
+        workoutsList.filter { coordinator?.isPending($0) != true }
+    }
+}
+
+extension WorkoutTemplate {
+    @MainActor func visibleExercises(hiding coordinator: DeletionCoordinator?) -> [PlannedExercise] {
+        plannedExercisesList.filter { coordinator?.isPending($0) != true }
     }
 }
 
@@ -70,10 +115,10 @@ struct ProgramCounts: Equatable {
     let exercises: Int
 
     init(_ program: Program, hiding coordinator: DeletionCoordinator?) {
-        let visibleDays = program.workoutsList.filter { coordinator?.isPending($0) != true }
+        let visibleDays = program.visibleWorkouts(hiding: coordinator)
         days = visibleDays.count
         exercises = visibleDays.reduce(0) { total, day in
-            total + day.plannedExercisesList.filter { coordinator?.isPending($0) != true }.count
+            total + day.visibleExercises(hiding: coordinator).count
         }
     }
 

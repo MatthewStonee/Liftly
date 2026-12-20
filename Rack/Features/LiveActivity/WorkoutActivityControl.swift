@@ -8,7 +8,7 @@ struct WorkoutActivityControl: View {
 
     let workout: WorkoutTemplate
     /// Pass refreshed relationships from the parent, as the Overview exercise rows do.
-    var plannedExercises: [PlannedExercise]? = nil
+    let visibleExercises: [PlannedExercise]
     var presentation: Presentation = .fullWidth
     @Environment(WorkoutActivityCoordinator.self) private var coordinator: WorkoutActivityCoordinator?
     @Environment(DeletionCoordinator.self) private var deletionCoordinator: DeletionCoordinator?
@@ -21,7 +21,7 @@ struct WorkoutActivityControl: View {
     private var startUnavailable: Bool {
         coordinator?.areActivitiesEnabled != true
             || deletionCoordinator?.isPending(workout) == true
-            || !(plannedExercises ?? workout.plannedExercisesList).contains { $0.exercise != nil && deletionCoordinator?.isPending($0) != true }
+            || !visibleExercises.contains { $0.exercise != nil }
     }
 
     var body: some View {

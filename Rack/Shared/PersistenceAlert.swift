@@ -12,6 +12,28 @@ struct PersistenceAlert: Identifiable, Equatable {
     }
 }
 
+/// Local to a sheet. Failures leave the draft editable and successful submissions
+/// ignore extra taps during dismissal.
+struct FormSubmission {
+    private(set) var didSave = false
+    var alert: PersistenceAlert?
+
+    mutating func submit<Value>(
+        _ failureTitle: String, dismiss: DismissAction, onSuccess: () -> Void = {},
+        _ command: () -> Result<Value, PersistenceCommandError>
+    ) {
+        guard !didSave else { return }
+        switch command() {
+        case .success:
+            didSave = true
+            onSuccess()
+            dismiss()
+        case .failure(let error):
+            alert = PersistenceAlert(title: failureTitle, error: error)
+        }
+    }
+}
+
 /// Collects failures from work that can outlive the screen that started it, such as
 /// delayed deletions, and tracks which visible host should present them.
 @Observable
@@ -49,6 +71,14 @@ final class PersistenceAlertCenter {
 }
 
 extension View {
+    /// A local alert needs only one piece of presentation state.
+    func persistenceAlert(_ alert: Binding<PersistenceAlert?>) -> some View {
+        persistenceAlert(isPresented: Binding(
+            get: { alert.wrappedValue != nil },
+            set: { if !$0 { alert.wrappedValue = nil } }
+        ), alert: alert.wrappedValue)
+    }
+
     /// Shows a persistence failure. Keep `isPresented` in the presenting view's `@State`.
     func persistenceAlert(
         isPresented: Binding<Bool>,

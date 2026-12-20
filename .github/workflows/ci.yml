@@ -4,7 +4,15 @@ on:
   pull_request:
   push:
     branches: [main]
+    tags: ['v*']
+  schedule:
+    - cron: '30 8 * * 1'
   workflow_dispatch:
+    inputs:
+      benchmarks_only:
+        description: Run only the two large-store benchmarks
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -26,12 +34,45 @@ jobs:
     # The app targets iOS 27, and Xcode 27 is only on this image (public preview);
     # macos-26 stops at Xcode 26.
     runs-on: xcode-27
-    timeout-minutes: 30
-    env:
-      DESTINATION: platform=iOS Simulator,name=iPhone 18 Pro,OS=latest
+    timeout-minutes: 45
 
     steps:
       - uses: actions/checkout@v7
+        with:
+          # A PR checkout is the merge commit, whose first parent is the target branch.
+          fetch-depth: 2
+
+      - name: Select simulator and tests
+        env:
+          BEFORE: ${{ github.event.before }}
+          BENCHMARKS_ONLY: ${{ inputs.benchmarks_only }}
+        run: |
+          udid=$(xcrun simctl list devices available -j | jq -er '
+            [.devices | to_entries[] | select(.key | contains(".iOS-27-"))
+              | .value[] | select(.name == "iPhone 18 Pro")][0].udid')
+          echo "UDID=$udid" >> "$GITHUB_ENV"
+          echo "DESTINATION=platform=iOS Simulator,id=$udid" >> "$GITHUB_ENV"
+
+          groups="core"
+          if [[ "$BENCHMARKS_ONLY" == true ]]; then
+            groups="benchmarks"
+          elif [[ "$GITHUB_EVENT_NAME" == schedule || "$GITHUB_EVENT_NAME" == workflow_dispatch || "$GITHUB_REF" == refs/tags/* ]]; then
+            groups="core extended large-text benchmarks"
+          else
+            base="$BEFORE"
+            if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then base=HEAD^1; fi
+            # Include extended tests if a multi-commit push's base is outside this checkout.
+            if ! git rev-parse --verify --quiet "$base^{commit}" >/dev/null ||
+               ! git diff --quiet "$base" HEAD -- \
+                 LiftlyLiveActivity LiveActivityShared Rack/Features/{LiveActivity,Programs,Startup} \
+                 Rack/{Models,Shared,ContentView.swift,RackApp.swift,Info.plist} Rack.xcodeproj \
+                 RackTests/WorkoutActivityTests.swift RackUITests/LiftlyUITests.swift \
+                 Scripts/test-selection.sh .github/workflows/ci.yml; then
+              groups="core extended large-text"
+            fi
+          fi
+          echo "TEST_GROUPS=$groups" >> "$GITHUB_ENV"
+          echo "Running $groups"
 
       - name: Show Xcode version
         run: xcodebuild -version
@@ -45,25 +86,61 @@ jobs:
             -derivedDataPath build/DerivedData \
             | xcbeautify --renderer github-actions
 
-      # Runs both test targets on one simulator. A failing test gets up to two
-      # retries, so a flaky UI test doesn't fail the check; retries still show in the log.
-      - name: Test
+      - name: Test selected groups
         run: |
-          xcodebuild test-without-building \
-            -project Rack.xcodeproj \
-            -scheme Rack \
-            -destination "$DESTINATION" \
-            -derivedDataPath build/DerivedData \
-            -resultBundlePath build/TestResults.xcresult \
-            -parallel-testing-enabled NO \
-            -retry-tests-on-failure \
-            -test-iterations 3 \
-            | xcbeautify --renderer github-actions
+          # Limit simulator settings and benchmark environment variables to this run.
+          run_test_group() (
+            local group=$1
+            echo "::group::$group"
+            filters=$(Scripts/test-selection.sh "$group")
+            args=()
+            while IFS= read -r filter; do args+=("$filter"); done <<< "$filters"
+
+            if [[ "$group" == large-text ]]; then
+              xcrun simctl bootstatus "$UDID" -b
+              original_size=$(xcrun simctl ui "$UDID" content_size)
+              trap 'xcrun simctl ui "$UDID" content_size "$original_size"' EXIT
+              xcrun simctl ui "$UDID" content_size extra-extra-extra-large
+            fi
+
+            if [[ "$group" == benchmarks ]]; then export TEST_RUNNER_LIFTLY_BENCHMARKS=1; fi
+            result="build/$group.xcresult"
+            xcodebuild test-without-building \
+              -project Rack.xcodeproj \
+              -scheme Rack \
+              -destination "$DESTINATION" \
+              -derivedDataPath build/DerivedData \
+              -resultBundlePath "$result" \
+              -parallel-testing-enabled NO \
+              -retry-tests-on-failure -test-iterations 3 \
+              "${args[@]}" | xcbeautify --renderer github-actions
+
+            # A misconfigured content size can otherwise turn the only test into a skip.
+            xcrun xcresulttool get test-results summary --path "$result" |
+              jq -e '.passedTests > 0 and .skippedTests == 0'
+            if [[ "$group" == benchmarks ]]; then
+              # The correctness checks can pass even if the runner lost the opt-in flag.
+              xcrun xcresulttool export attachments --path "$result" \
+                --filter '*benchmark*.txt' --output-path build/reports
+              jq -e '[.[] | select(.attachments | length > 0) | .testIdentifier] | unique | length == 2' build/reports/manifest.json
+              cat build/reports/*.txt
+            fi
+            echo "::endgroup::"
+          )
+          for group in $TEST_GROUPS; do run_test_group "$group"; done
+
+      - name: Upload benchmark reports
+        if: success() && contains(env.TEST_GROUPS, 'benchmarks')
+        uses: actions/upload-artifact@v7
+        with:
+          name: BenchmarkResults
+          path: build/benchmarks.xcresult
+          retention-days: 7
 
       - name: Upload test results
         if: failure()
         uses: actions/upload-artifact@v7
         with:
           name: TestResults
-          path: build/TestResults.xcresult
+          path: build/*.xcresult
           retention-days: 7

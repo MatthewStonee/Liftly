@@ -21,6 +21,33 @@ struct ProgressViewModelCommandTests {
 
     // MARK: Logging
 
+    @Test func recordsFollowEditedAndDeletedRepCountsOnDisk() throws {
+        let directory = try TestStore.makeTemporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = try TestStore.makeOnDiskContainer(at: directory.appending(path: "Records.store"))
+        let context = store.mainContext
+        let exercise = try Fixtures.savedExercise(in: context)
+        func log(_ reps: Int, _ weight: Double) throws -> LoggedSet {
+            try viewModel.logSet(for: exercise, reps: reps, weight: weight, completedAt: .now, context: context).get()
+        }
+        func records() throws -> Set<UUID> {
+            Set(try TestStore.savedModels(LoggedSet.self, in: store).filter(\.isPersonalRecord).map(\.id))
+        }
+        let three = try log(3, 100)
+        let five = try log(5, 90)
+        let ten = try log(10, 60)
+        let moved = try log(3, 110)
+        #expect(try records() == [moved.id, five.id, ten.id])
+        try viewModel.updateSet(moved, reps: 5, weight: 105, completedAt: .now, context: context).get()
+        #expect(try records() == [three.id, moved.id, ten.id])
+        let batch = DeletionCoordinator(context: context, alertCenter: PersistenceAlertCenter())
+        batch.request(three)
+        batch.request(moved)
+        batch.commitPendingNow()
+        #expect(try records() == [five.id, ten.id])
+        #expect(try TestStore.savedModels(LoggedSet.self, in: store).count == 2)
+    }
+
     @Test func loggingAHeavierSetMovesTheRecord() throws {
         let exercise = try Fixtures.savedExercise(in: context)
         let previous = try savedSet(exercise, reps: 5, weight: 100, daysAgo: 2, isRecord: true)
@@ -405,141 +432,6 @@ struct ProgressViewModelCommandTests {
         #expect(!logged.isPersonalRecord)
     }
 
-    // MARK: Overview
-
-    @Test func overviewListsExercisesBeforeStatsLoad() throws {
-        let program = try Fixtures.savedProgram(in: context, isActive: true, workoutNames: ["Push", "Legs", "Pull"])
-        let (push, legs, pull) = (program.sortedWorkouts[0], program.sortedWorkouts[1], program.sortedWorkouts[2])
-        let bench = try Fixtures.savedExercise(in: context)
-        let squat = try Fixtures.savedExercise(in: context, name: "Squat")
-        let row = try Fixtures.savedExercise(in: context, name: "Barbell Row")
-        let curl = try Fixtures.savedExercise(in: context, name: "Barbell Curl")
-        try plan(bench, in: push)
-        try plan(squat, in: legs)
-        try plan(bench, in: legs)
-        try plan(row, in: pull)
-        let pendingCurl = try plan(curl, in: push)
-
-        let listedIDs = viewModel.showExercises(
-            of: program,
-            excludingWorkoutIDs: [pull.id],
-            excludingPlannedIDs: [pendingCurl.id]
-        )
-
-        // Each exercise once, by name, without a pending day's or pending entry's exercises.
-        #expect(viewModel.overview.programExercises.map(\.name) == ["Bench Press", "Squat"])
-        #expect(listedIDs == [bench.id, squat.id])
-        #expect(viewModel.overview.summariesByExerciseID.isEmpty)
-        #expect(viewModel.overview.weeklyVolume == nil)
-    }
-
-    @Test func noPlannedExercisesStillNeedsAHistoryLoad() throws {
-        #expect(viewModel.showExercises(of: nil).isEmpty)
-        #expect(viewModel.overview.weeklyVolume == nil)
-
-        let program = try Fixtures.savedProgram(in: context, isActive: true, workoutNames: ["Day A"])
-        #expect(viewModel.showExercises(of: program).isEmpty)
-        #expect(viewModel.overview.programExercises.isEmpty)
-    }
-
-    @Test func statsFillInForTheListedExercises() async throws {
-        let program = try Fixtures.savedProgram(in: context, isActive: true, workoutNames: ["Day A"])
-        let day = try #require(program.sortedWorkouts.first)
-        let bench = try Fixtures.savedExercise(in: context)
-        let squat = try Fixtures.savedExercise(in: context, name: "Squat")
-        let curl = try Fixtures.savedExercise(in: context, name: "Barbell Curl")
-        try plan(bench, in: day)
-        try plan(squat, in: day)
-        _ = try savedSet(bench, reps: 5, weight: 100, daysAgo: 2, isRecord: false)
-        _ = try savedSet(bench, reps: 3, weight: 120, daysAgo: 10, isRecord: true)
-        _ = try savedSet(curl, reps: 10, weight: 50, daysAgo: 1, isRecord: true)
-
-        await viewModel.refreshStats(for: viewModel.showExercises(of: program), modelContainer: container)
-
-        #expect(viewModel.overview.summariesByExerciseID[bench.id] == ExerciseProgressSummary(prWeight: 120, setCount: 2))
-        #expect(viewModel.overview.summariesByExerciseID[squat.id] == ExerciseProgressSummary())
-        #expect(viewModel.overview.otherExercises.map(\.id) == [curl.id])
-        #expect(viewModel.overview.summariesByExerciseID[curl.id]?.setCount == 1)
-        // Weekly volume includes both bench and curl, regardless of the plan.
-        #expect(viewModel.overview.weeklyVolume == 1_000)
-    }
-
-    @Test func relistingKeepsStatsForExercisesStillListed() async throws {
-        let program = try Fixtures.savedProgram(in: context, isActive: true, workoutNames: ["Day A"])
-        let day = try #require(program.sortedWorkouts.first)
-        let bench = try Fixtures.savedExercise(in: context)
-        let squat = try Fixtures.savedExercise(in: context, name: "Squat")
-        try plan(bench, in: day)
-        let squatEntry = try plan(squat, in: day)
-        _ = try savedSet(bench, reps: 5, weight: 100, daysAgo: 1, isRecord: true)
-        await viewModel.refreshStats(for: viewModel.showExercises(of: program), modelContainer: container)
-
-        // Returning to the tab lists the same exercises, so nothing goes back to loading.
-        viewModel.showExercises(of: program)
-        #expect(viewModel.overview.summariesByExerciseID.count == 2)
-        #expect(viewModel.overview.weeklyVolume == 500)
-
-        // Dropping one leaves the other stats and all-exercise volume intact.
-        viewModel.showExercises(of: program, excludingPlannedIDs: [squatEntry.id])
-        #expect(viewModel.overview.programExercises.map(\.id) == [bench.id])
-        #expect(Array(viewModel.overview.summariesByExerciseID.keys) == [bench.id])
-        #expect(viewModel.overview.weeklyVolume == 500)
-    }
-
-    @Test func failedStatsLoadDoesNotFabricateZeroes() async throws {
-        let program = try Fixtures.savedProgram(in: context, isActive: true, workoutNames: ["Day A"])
-        let day = try #require(program.sortedWorkouts.first)
-        let bench = try Fixtures.savedExercise(in: context)
-        try plan(bench, in: day)
-        let screen = ProgressViewModel(statsLoader: { _, _, _ in throw InjectedSaveFailure() })
-
-        await screen.refreshStats(for: screen.showExercises(of: program), modelContainer: container)
-
-        #expect(screen.overview.loadFailed)
-        #expect(screen.overview.summariesByExerciseID[bench.id] == nil)
-        #expect(screen.overview.weeklyVolume == nil)
-    }
-
-    @Test func historySurvivesRemovingTheLastPlanAndHavingNoProgram() async throws {
-        let program = try Fixtures.savedProgram(in: context, isActive: true, workoutNames: ["Push"])
-        let exercise = try Fixtures.savedExercise(in: context)
-        let planned = try plan(exercise, in: #require(program.sortedWorkouts.first))
-        let set = try savedSet(exercise, reps: 5, weight: 100, daysAgo: 1, isRecord: true)
-        let batch = DeletionCoordinator(context: context, alertCenter: PersistenceAlertCenter())
-        batch.request(planned)
-        batch.commitPendingNow()
-        for active in [program, nil] {
-            let screen = ProgressViewModel()
-            await screen.refreshStats(for: screen.showExercises(of: active), modelContainer: container)
-            #expect(screen.overview.programExercises.isEmpty)
-            #expect(screen.overview.otherExercises == [exercise])
-            #expect(screen.overview.weeklyVolume == 500)
-        }
-        batch.request(set)
-        batch.commitPendingNow()
-        await viewModel.refreshStats(for: viewModel.showExercises(of: nil), modelContainer: container)
-        #expect(!viewModel.overview.hasExercises)
-        #expect(viewModel.overview.weeklyVolume == 0)
-    }
-
-    @Test func failedRefreshRetainsStatsUntilSuccessfulRetry() async throws {
-        let exercise = try Fixtures.savedExercise(in: context)
-        _ = try savedSet(exercise, reps: 5, weight: 100, daysAgo: 1, isRecord: true)
-        let now = Date.now
-        let screen = ProgressViewModel(statsLoader: { ids, store, time in
-            if time == now { throw InjectedSaveFailure() }
-            return try ProgressViewModel.loadOverviewStats(for: ids, in: store, now: time)
-        })
-        await screen.refreshStats(for: [], modelContainer: container, now: now.addingTimeInterval(-1))
-        await screen.refreshStats(for: [], modelContainer: container, now: now)
-        #expect(screen.overview.loadFailed)
-        #expect(screen.overview.weeklyVolume == 500)
-        #expect(screen.overview.otherExercises == [exercise])
-        #expect(screen.overview.summariesByExerciseID[exercise.id]?.prWeight == 100)
-        await screen.refreshStats(for: [], modelContainer: container, now: now.addingTimeInterval(1))
-        #expect(!screen.overview.loadFailed)
-    }
-
     @Test func quickLogSkipsPendingSetsEvenOutsidePreviewAndRestoresOnUndo() throws {
         let exercise = try Fixtures.savedExercise(in: context)
         let older = try savedSet(exercise, reps: 8, weight: 100, daysAgo: 150, isRecord: true)
@@ -589,16 +481,6 @@ struct ProgressViewModelCommandTests {
     }
 
     // MARK: Helpers
-
-    /// Adds `exercise` to a workout day and saves.
-    @discardableResult
-    private func plan(_ exercise: Exercise, in workout: WorkoutTemplate) throws -> PlannedExercise {
-        let planned = PlannedExercise(exercise: exercise)
-        planned.workoutTemplate = workout
-        context.insert(planned)
-        try context.save()
-        return planned
-    }
 
     /// Deletes the way the app does: a batch request whose Undo window runs out.
     private func deleteAfterUndoWindow(_ set: LoggedSet) throws {

@@ -1,7 +1,7 @@
 import ActivityKit
+import Combine
 import Foundation
 import Observation
-import SwiftData
 
 struct WorkoutActivityRecord: Equatable {
     let id: String
@@ -86,7 +86,7 @@ final class WorkoutActivityCoordinator {
     @ObservationIgnored private var tail: Task<Void, Never>?
     @ObservationIgnored private var observationTasks: [Task<Void, Never>] = []
     @ObservationIgnored private var watchedActivityIDs: Set<String> = []
-    @ObservationIgnored private var notificationTokens: [NSObjectProtocol] = []
+    @ObservationIgnored private var storeChanges: AnyCancellable?
 
     init(store: AppDataStore, client: any WorkoutActivityClient, loadSnapshot: ((UUID, DeletionCoordinator?) async throws -> WorkoutActivitySnapshot)? = nil) {
         let repository = WorkoutActivityRepository(store: store)
@@ -107,14 +107,11 @@ final class WorkoutActivityCoordinator {
     /// Production-only subscriptions. Notifications from background contexts are
     /// delivered to MainActor before touching observable state or SwiftData.
     private func beginObserving() {
-        for name in [ModelContext.didSave, Notification.Name.persistentStoreRemoteChange] {
-            let token = NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
-                Task { @MainActor in
-                    guard let self, self.current != nil else { return }
-                    await self.refresh()
-                }
+        storeChanges = StoreChanges.savesAndImports.sink { [weak self] _ in
+            Task { @MainActor in
+                guard let self, self.current != nil else { return }
+                await self.refresh()
             }
-            notificationTokens.append(token)
         }
         for activity in Activity<WorkoutActivityAttributes>.activities { watch(activity) }
         observationTasks.append(Task { @MainActor [weak self] in
@@ -180,7 +177,7 @@ final class WorkoutActivityCoordinator {
             await removeDuplicates()
             synchronize()
             guard let record = current else { return }
-            do {
+            try await updateActivity(record) {
                 let snapshot = try await loadSnapshot(record.state.workoutID, nil)
                 var state = try snapshot.content(startingIndex: record.state.startingIndex, anchorID: record.state.pageAnchorID)
                 state.revision = record.state.revision
@@ -188,14 +185,7 @@ final class WorkoutActivityCoordinator {
                     state.revision += 1
                     await client.update(id: record.id, state: state)
                 }
-            } catch WorkoutActivityError.missingWorkout {
-                await client.end(id: record.id)
-            } catch WorkoutActivityError.emptyWorkout {
-                await client.end(id: record.id)
-            } catch {
-                await markNeedsRefresh(record)
             }
-            synchronize()
         }
     }
 
@@ -203,7 +193,7 @@ final class WorkoutActivityCoordinator {
         try await serialized { [self] in
             synchronize()
             guard let record = current, record.id == activityID else { return }
-            do {
+            try await updateActivity(record) {
                 // A freshly restored ActivityKit object can lag the rendered page.
                 // Prefer the higher version; queued taps with an older render
                 // continue from our latest submitted state instead.
@@ -220,16 +210,21 @@ final class WorkoutActivityCoordinator {
                 var state = try snapshot.content(startingIndex: index)
                 state.revision = reference.revision + 1
                 await client.update(id: record.id, state: state)
-            } catch WorkoutActivityError.missingWorkout {
-                await client.end(id: record.id)
-            } catch WorkoutActivityError.emptyWorkout {
-                await client.end(id: record.id)
-            } catch {
-                await markNeedsRefresh(record)
-                synchronize()
-                throw error
             }
-            synchronize()
+        }
+    }
+
+    /// A missing or empty day ends its card. Transient failures keep the last page
+    /// and propagate to interactive callers. Background refresh is best effort.
+    private func updateActivity(_ record: WorkoutActivityRecord, operation: () async throws -> Void) async throws {
+        defer { synchronize() }
+        do {
+            try await operation()
+        } catch WorkoutActivityError.missingWorkout, WorkoutActivityError.emptyWorkout {
+            await client.end(id: record.id)
+        } catch {
+            await markNeedsRefresh(record)
+            throw error
         }
     }
 

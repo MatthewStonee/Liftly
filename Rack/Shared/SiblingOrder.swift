@@ -1,8 +1,17 @@
 import Foundation
+import SwiftData
 
-/// The persisted order of a sibling collection. UUIDs make legacy ties stable.
+protocol OrderedSibling: AnyObject {
+    var id: UUID { get }
+    var orderIndex: Int { get set }
+}
+
+extension WorkoutTemplate: OrderedSibling {}
+extension PlannedExercise: OrderedSibling {}
+
+/// The persisted order includes items waiting out their Undo window.
 enum SiblingOrder {
-    static func workouts(_ items: [WorkoutTemplate]) -> [WorkoutTemplate] {
+    static func sorted<Item: OrderedSibling>(_ items: [Item]) -> [Item] {
         items.sorted {
             $0.orderIndex == $1.orderIndex
                 ? $0.id.uuidString < $1.id.uuidString
@@ -10,23 +19,24 @@ enum SiblingOrder {
         }
     }
 
-    static func exercises(_ items: [PlannedExercise]) -> [PlannedExercise] {
-        items.sorted {
-            $0.orderIndex == $1.orderIndex
-                ? $0.id.uuidString < $1.id.uuidString
-                : $0.orderIndex < $1.orderIndex
-        }
+    static func normalize<Item: OrderedSibling>(_ items: [Item]) {
+        assignIndices(to: sorted(items))
     }
 
-    static func normalize(_ items: [WorkoutTemplate]) {
-        for (index, item) in workouts(items).enumerated() where item.orderIndex != index {
+    private static func assignIndices<Item: OrderedSibling>(to items: [Item]) {
+        for (index, item) in items.enumerated() where item.orderIndex != index {
             item.orderIndex = index
         }
     }
 
-    static func normalize(_ items: [PlannedExercise]) {
-        for (index, item) in exercises(items).enumerated() where item.orderIndex != index {
-            item.orderIndex = index
+    /// Reject partial, stale or duplicated moves before entering the save command.
+    static func reorder<Item: OrderedSibling>(
+        _ items: [Item], orderedIDs: [UUID], in context: ModelContext, using runner: PersistenceCommandRunner
+    ) -> Result<Void, PersistenceCommandError> {
+        guard isCompleteOrder(orderedIDs, of: items.map(\.id)) else { return .failure(.invalidInput) }
+        let byID = Dictionary(uniqueKeysWithValues: items.map { ($0.id, $0) })
+        return runner.perform(in: context) { _ in
+            assignIndices(to: orderedIDs.compactMap { byID[$0] })
         }
     }
 

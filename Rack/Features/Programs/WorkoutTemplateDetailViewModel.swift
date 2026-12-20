@@ -1,9 +1,8 @@
 import Foundation
 import SwiftData
 
-@Observable
-final class WorkoutTemplateDetailViewModel {
-    @ObservationIgnored private let commandRunner: PersistenceCommandRunner
+struct WorkoutTemplateDetailViewModel {
+    private let commandRunner: PersistenceCommandRunner
 
     init(commandRunner: PersistenceCommandRunner = PersistenceCommandRunner()) {
         self.commandRunner = commandRunner
@@ -15,21 +14,7 @@ final class WorkoutTemplateDetailViewModel {
         context: ModelContext
     ) -> Result<Void, PersistenceCommandError> {
         guard !workout.isDeleted else { return .failure(.unavailable) }
-        guard SiblingOrder.isCompleteOrder(orderedIDs, of: workout.plannedExercisesList.map(\.id)) else {
-            return .failure(.invalidInput)
-        }
-        let orderLookup = Dictionary(uniqueKeysWithValues: orderedIDs.enumerated().map { index, id in
-            (id, index)
-        })
-
-        return commandRunner.perform(in: context) { _ in
-            for exercise in workout.plannedExercisesList {
-                guard let index = orderLookup[exercise.id] else { continue }
-                if exercise.orderIndex != index {
-                    exercise.orderIndex = index
-                }
-            }
-        }
+        return SiblingOrder.reorder(workout.plannedExercisesList, orderedIDs: orderedIDs, in: context, using: commandRunner)
     }
 
     func addExercise(
@@ -51,11 +36,7 @@ final class WorkoutTemplateDetailViewModel {
             SiblingOrder.normalize(insertionWorkout.plannedExercisesList)
             let planned = PlannedExercise(
                 exercise: insertionExercise,
-                sets: 3,
-                reps: PlannedRepTargetDefaults.exactReps,
                 repTargetType: repTargetType,
-                repRangeLowerBound: PlannedRepTargetDefaults.rangeLowerBound,
-                repRangeUpperBound: PlannedRepTargetDefaults.rangeUpperBound,
                 orderIndex: insertionWorkout.plannedExercisesList.count
             )
             planned.workoutTemplate = insertionWorkout

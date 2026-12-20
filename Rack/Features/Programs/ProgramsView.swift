@@ -16,12 +16,11 @@ struct ProgramsView: View {
     var onWorkoutLinkHandled: () -> Void = {}
     @Environment(\.modelContext) private var context
     @Query(sort: \Program.createdAt, order: .reverse) private var programs: [Program]
-    @State private var viewModel = ProgramsViewModel()
+    private let viewModel = ProgramsViewModel()
     @State private var showingCreateProgram = false
     @State private var showingSettings = false
     @State private var path: [ProgramsRoute] = []
     @State private var persistenceAlert: PersistenceAlert?
-    @State private var showingPersistenceAlert = false
     @State private var showingUnavailableWorkout = false
     @Environment(DeletionCoordinator.self) private var deletionCoordinator: DeletionCoordinator?
 
@@ -40,7 +39,7 @@ struct ProgramsView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .appBackground()
             .navigationTitle("Programs")
-            .titleDisplayMode(.large)
+            .navigationBarTitleDisplayMode(.large)
             .navigationDestination(for: ProgramsRoute.self) { route in
                 switch route {
                 case .program(let program):
@@ -80,7 +79,7 @@ struct ProgramsView: View {
         .sheet(isPresented: $showingSettings) {
             SettingsView().deletionUndoToast(deletionCoordinator)
         }
-        .persistenceAlert(isPresented: $showingPersistenceAlert, alert: persistenceAlert)
+        .persistenceAlert($persistenceAlert)
         .onChange(of: workoutLink, initial: true) { _, id in
             guard let id else { return }
             defer { onWorkoutLinkHandled() }
@@ -109,7 +108,6 @@ struct ProgramsView: View {
     private func activate(_ program: Program) {
         if case .failure(let error) = viewModel.setActive(program, context: context) {
             persistenceAlert = PersistenceAlert(title: "Couldn't Set Active Program", error: error)
-            showingPersistenceAlert = true
         }
     }
 
@@ -210,20 +208,7 @@ struct ProgramsView: View {
                         .lineLimit(2)
                         .multilineTextAlignment(.leading)
 
-                    GlassEffectContainer(spacing: 12) {
-                        HStack(spacing: 12) {
-                            StatBadge(
-                                value: "\(counts.days)",
-                                label: counts.days == 1 ? "Day" : "Days",
-                                style: .hero
-                            )
-                            StatBadge(
-                                value: "\(counts.exercises)",
-                                label: counts.exercises == 1 ? "Exercise" : "Exercises",
-                                style: .hero
-                            )
-                        }
-                    }
+                    ProgramCountBadges(counts: counts)
                 }
                 .padding(24)
             }

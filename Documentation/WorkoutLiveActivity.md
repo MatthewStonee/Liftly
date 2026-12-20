@@ -80,7 +80,7 @@ service, background timer, or location service were introduced.
 ## Validation
 
 Use the shared **Rack** scheme with XcodeBuildMCP on iPhone 18 Pro, iOS 27.
-The existing `ProgramCommandTests.swift` includes `WorkoutActivityTests` for
+`RackTests/WorkoutActivityTests.swift` covers
 names-only projection, unchanged weights, nil relationships, long names/payloads,
 nine/ten-name overviews, larger-text capacity, legacy payloads, overflow windows,
 page boundaries, rapid taps, refresh failures, saved edits, Undo/deletion,

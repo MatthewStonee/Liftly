@@ -3,7 +3,7 @@
 Device: iPhone 18 Pro simulator, iOS 27.0. Store: temporary SQLite SwiftData
 store with 50 programs, 49 workouts, 49 planned exercises, and 1,200 logged
 sets. See `LargeStoreBenchmarkTests.deletionAndInitialHistoryFetch` in
-`RackTests/P2RegressionTests.swift` for the repeatable fixture and measurements.
+`RackTests/LargeStoreBenchmarkTests.swift` for the repeatable fixture and measurements.
 
 | Operation | Measured time | Fetched rows |
 | --- | ---: | ---: |

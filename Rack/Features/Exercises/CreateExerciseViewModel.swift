@@ -1,9 +1,8 @@
 import Foundation
 import SwiftData
 
-@Observable
-final class CreateExerciseViewModel {
-    @ObservationIgnored private let commandRunner: PersistenceCommandRunner
+struct CreateExerciseViewModel {
+    private let commandRunner: PersistenceCommandRunner
 
     init(commandRunner: PersistenceCommandRunner = PersistenceCommandRunner()) {
         self.commandRunner = commandRunner

@@ -30,6 +30,9 @@ struct AppRootView: View {
             if let id = WorkoutActivityLink.workoutID(from: url) { pendingWorkoutLink = id }
         }
         .task {
+            #if DEBUG
+            await DebugUITestFixture.resetLiveActivitiesIfNeeded()
+            #endif
             await dataStore.open()
         }
     }
@@ -50,7 +53,6 @@ private struct LoadedAppView: View {
 
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.accessibilityVoiceOverEnabled) private var isVoiceOverEnabled
-    @State private var alertCenter: PersistenceAlertCenter
     @State private var deletionCoordinator: DeletionCoordinator
     @State private var showingSyncNotice: Bool
     @State private var repairs: PersonalRecordBackfillActor?
@@ -61,8 +63,6 @@ private struct LoadedAppView: View {
         self.isCloudSyncUnavailable = isCloudSyncUnavailable
         self.workoutLink = workoutLink
         self.onWorkoutLinkHandled = onWorkoutLinkHandled
-        let center = PersistenceAlertCenter()
-        _alertCenter = State(initialValue: center)
         #if DEBUG
         let undoInterval = DebugUITestFixture.undoInterval
         #else
@@ -71,7 +71,7 @@ private struct LoadedAppView: View {
         baseUndoInterval = undoInterval
         _deletionCoordinator = State(initialValue: DeletionCoordinator(
             context: container.mainContext,
-            alertCenter: center,
+            alertCenter: PersistenceAlertCenter(),
             undoInterval: undoInterval
         ))
         _showingSyncNotice = State(initialValue: isCloudSyncUnavailable)
@@ -80,7 +80,6 @@ private struct LoadedAppView: View {
     var body: some View {
         ContentView(workoutLink: workoutLink, onWorkoutLinkHandled: onWorkoutLinkHandled)
             .modelContainer(container)
-            .environment(alertCenter)
             .environment(deletionCoordinator)
             .environment(activityCoordinator)
             // Settings keeps saying so after the notice below hides.
@@ -132,7 +131,7 @@ private struct LoadedAppView: View {
             }
             // Coalesce a burst of iCloud imports. The same actor serializes repair
             // passes, and a pass that finds no changes never triggers another save.
-            .onReceive(NotificationCenter.default.publisher(for: .persistentStoreRemoteChange)
+            .onReceive(StoreChanges.imports
                 .debounce(for: .milliseconds(500), scheduler: DispatchQueue.main)) { _ in
                 guard let repairs else { return }
                 Task { await AppDataStore.repairAfterImport(repairs) }

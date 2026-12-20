@@ -22,7 +22,7 @@ struct ProgramOverviewView: View {
             ForEach(Array(days.enumerated()), id: \.element.id) { index, day in
                 ProgramOverviewDaySection(
                     workout: day.workout,
-                    plannedExercises: day.exercises,
+                    exercises: day.exercises,
                     dayNumber: index + 1
                 )
             }
@@ -32,17 +32,16 @@ struct ProgramOverviewView: View {
 
 private struct ProgramOverviewDaySection: View {
     let workout: WorkoutTemplate
-    let plannedExercises: [PlannedExercise]
+    let exercises: [PlannedExercise]
     let dayNumber: Int
-    @Environment(DeletionCoordinator.self) private var deletionCoordinator: DeletionCoordinator?
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     @AppStorage private var isExpanded: Bool
     @AppStorage("weightUnit") private var weightUnit: WeightUnit = .lbs
 
-    init(workout: WorkoutTemplate, plannedExercises: [PlannedExercise], dayNumber: Int) {
+    init(workout: WorkoutTemplate, exercises: [PlannedExercise], dayNumber: Int) {
         self.workout = workout
-        self.plannedExercises = plannedExercises
+        self.exercises = exercises
         self.dayNumber = dayNumber
         _isExpanded = AppStorage(
             wrappedValue: true,
@@ -51,7 +50,6 @@ private struct ProgramOverviewDaySection: View {
     }
 
     var body: some View {
-        let exercises = plannedExercises.filter { deletionCoordinator?.isPending($0) != true }
         let exerciseCountText = "\(exercises.count) \(exercises.count == 1 ? "exercise" : "exercises")"
 
         GlassCard(cornerRadius: 18, padding: 0) {
@@ -72,7 +70,7 @@ private struct ProgramOverviewDaySection: View {
                     .accessibilityHint(isExpanded ? "Collapses this workout day" : "Expands this workout day")
                     .accessibilityIdentifier("programOverview.toggle.\(workout.id.uuidString)")
 
-                    WorkoutActivityControl(workout: workout, plannedExercises: plannedExercises, presentation: .compact)
+                    WorkoutActivityControl(workout: workout, visibleExercises: exercises, presentation: .compact)
                         .padding(.trailing, 14)
                 }
 
@@ -176,25 +174,12 @@ private struct ProgramOverviewExerciseRow: View {
         planned.exercise?.name ?? "Exercise"
     }
 
-    private var visibleRepTarget: String {
-        switch planned.repTargetType {
-        case .exact:
-            let reps = planned.exactRepTarget
-            return "\(reps) \(reps == 1 ? "rep" : "reps")"
-        case .range:
-            let range = planned.repRange
-            return "\(range.lowerBound)–\(range.upperBound) reps"
-        case .failure:
-            return "failure"
-        }
-    }
-
     private var visiblePrescription: String {
         let repPrescription: String
         if planned.repTargetType == .failure {
-            repPrescription = "\(planned.setCountText) to \(visibleRepTarget)"
+            repPrescription = "\(planned.setCountText) to failure"
         } else {
-            repPrescription = "\(planned.setCountText) × \(visibleRepTarget)"
+            repPrescription = "\(planned.setCountText) × \(planned.formattedRepTarget)"
         }
 
         guard let weight = planned.targetWeight else {

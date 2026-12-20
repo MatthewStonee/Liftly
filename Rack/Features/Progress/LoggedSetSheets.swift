@@ -18,9 +18,7 @@ struct QuickLogSheet: View {
     /// exact time, so changes compare days.
     @State private var initialReps: Int
     @State private var initialDate: Date
-    @State private var saveAlert: PersistenceAlert?
-    @State private var showingSaveAlert = false
-    @State private var didLogSet = false
+    @State private var submission = FormSubmission()
 
     /// Captures the display unit and locale when the sheet opens, and prefills from the
     /// latest set so an untouched weight logs the same stored value.
@@ -67,23 +65,16 @@ struct QuickLogSheet: View {
             .disabled(resolvedWeight == nil)
         }
         .interactiveDismissDisabled(hasChanges)
-        .persistenceAlert(isPresented: $showingSaveAlert, alert: saveAlert)
+        .persistenceAlert($submission.alert)
     }
 
     private func logSet() {
-        // Ignore extra taps while the sheet closes after a successful log.
-        guard !didLogSet, let weight = resolvedWeight else { return }
-
-        switch viewModel.logSet(for: exercise, reps: reps, weight: weight, completedAt: date, context: context) {
-        case .success:
-            didLogSet = true
-            // The sheet dismisses in the same action, so a `.sensoryFeedback` trigger on
-            // it might never fire.
+        guard let weight = resolvedWeight else { return }
+        submission.submit("Couldn't Log Set", dismiss: dismiss, onSuccess: {
+            // The sheet dismisses immediately, before sensoryFeedback can fire.
             UINotificationFeedbackGenerator().notificationOccurred(.success)
-            dismiss()
-        case .failure(let error):
-            saveAlert = PersistenceAlert(title: "Couldn't Log Set", error: error)
-            showingSaveAlert = true
+        }) {
+            viewModel.logSet(for: exercise, reps: reps, weight: weight, completedAt: date, context: context)
         }
     }
 }
@@ -99,8 +90,7 @@ struct EditLoggedSetSheet: View {
     @State private var weightDraft: WeightDraft
     @State private var reps: Int
     @State private var date: Date
-    @State private var saveAlert: PersistenceAlert?
-    @State private var showingSaveAlert = false
+    @State private var submission = FormSubmission()
 
     /// Captures the display unit and locale when the sheet opens. An untouched weight
     /// saves the set's original stored value.
@@ -148,18 +138,14 @@ struct EditLoggedSetSheet: View {
             .disabled(resolvedWeight == nil)
         }
         .interactiveDismissDisabled(hasChanges)
-        .persistenceAlert(isPresented: $showingSaveAlert, alert: saveAlert)
+        .persistenceAlert($submission.alert)
     }
 
     private func saveChanges() {
         guard let weight = resolvedWeight else { return }
 
-        switch viewModel.updateSet(set, reps: reps, weight: weight, completedAt: date, context: context) {
-        case .success:
-            dismiss()
-        case .failure(let error):
-            saveAlert = PersistenceAlert(title: "Couldn't Save Set", error: error)
-            showingSaveAlert = true
+        submission.submit("Couldn't Save Set", dismiss: dismiss) {
+            viewModel.updateSet(set, reps: reps, weight: weight, completedAt: date, context: context)
         }
     }
 }
@@ -181,10 +167,6 @@ private struct LoggedSetForm<PrimaryAction: View>: View {
 
     @FocusState private var isWeightFieldFocused: Bool
 
-    private var weightMessage: String? {
-        weightDraft.validationMessage(whenBlank: blankWeight)
-    }
-
     var body: some View {
         NavigationStack {
             ScrollView {
@@ -192,7 +174,8 @@ private struct LoggedSetForm<PrimaryAction: View>: View {
                     if let exercise {
                         exerciseHeader(exercise)
                     }
-                    weightField
+                    WeightField(draft: $weightDraft, blank: blankWeight, focus: $isWeightFieldFocused,
+                                identifier: weightFieldIdentifier)
                     repsStepper
                     datePicker
                 }
@@ -205,7 +188,7 @@ private struct LoggedSetForm<PrimaryAction: View>: View {
             }
             .appBackground()
             .navigationTitle(title)
-            .titleDisplayMode(.inline)
+            .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Cancel", action: onCancel)
@@ -231,34 +214,6 @@ private struct LoggedSetForm<PrimaryAction: View>: View {
         }
         .padding(14)
         .glassBackground()
-    }
-
-    private var weightField: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text("Weight (\(weightDraft.input.unit.symbol))")
-                .font(.subheadline.bold())
-                .foregroundStyle(.secondary)
-                .accessibilityHidden(true) // The field carries its own label.
-            TextField("0", text: $weightDraft.text)
-                .accessibilityLabel("Weight in \(weightDraft.input.unit.spokenName)")
-                .keyboardType(.decimalPad)
-                .focused($isWeightFieldFocused)
-                .font(.title2.bold())
-                .multilineTextAlignment(.center)
-                .padding(16)
-                .accessibilityIdentifier(weightFieldIdentifier)
-                .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 14))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 14)
-                        .strokeBorder(
-                            weightMessage == nil ? Color.white.opacity(0.1) : Color.red.opacity(0.7),
-                            lineWidth: weightMessage == nil ? 0.5 : 1
-                        )
-                )
-            if let weightMessage {
-                WeightValidationMessage(weightMessage)
-            }
-        }
     }
 
     private var repsStepper: some View {

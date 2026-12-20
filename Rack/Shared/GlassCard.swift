@@ -1,11 +1,5 @@
 import SwiftUI
 
-extension View {
-    func titleDisplayMode(_ mode: NavigationBarItem.TitleDisplayMode) -> some View {
-        self.navigationBarTitleDisplayMode(mode)
-    }
-}
-
 struct GlassCard<Content: View>: View {
     let cornerRadius: CGFloat
     let padding: CGFloat
