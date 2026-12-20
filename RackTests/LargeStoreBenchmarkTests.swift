@@ -5,8 +5,10 @@ import Testing
 
 @MainActor
 struct LargeStoreBenchmarkTests {
-    /// Prints measurements for a repeatable SQLite fixture. Timing is diagnostic,
-    /// while fetched-row counts capture the intended query reduction.
+    /// The performance run opts in to full-fetch baselines and diagnostic attachments.
+    /// Every run checks the actual queries against the same SQLite fixtures.
+    private let clock = ProcessInfo.processInfo.environment["LIFTLY_BENCHMARKS"] == "1" ? ContinuousClock() : nil
+
     @Test func deletionAndInitialHistoryFetch() throws {
         let directory = try TestStore.makeTemporaryDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }
@@ -32,29 +34,37 @@ struct LargeStoreBenchmarkTests {
         }
         try context.save()
 
-        let clock = ContinuousClock()
-        let baselineDeletionStart = clock.now
-        let allPrograms = try context.fetch(FetchDescriptor<Program>())
-        let allWorkouts = try context.fetch(FetchDescriptor<WorkoutTemplate>())
-        let allPlanned = try context.fetch(FetchDescriptor<PlannedExercise>())
-        let allSets = try context.fetch(FetchDescriptor<LoggedSet>())
-        let baselineDeletionTime = baselineDeletionStart.duration(to: clock.now)
-        let baselineDeletionRows = allPrograms.count + allWorkouts.count
-            + allPlanned.count + allSets.count
-
-        let baselineHistoryStart = clock.now
         let exerciseID = exercise.id
-        let fullHistory = try context.fetch(FetchDescriptor<LoggedSet>(
-            predicate: #Predicate<LoggedSet> { $0.exercise?.id == exerciseID }
-        ))
-        let baselineHistoryTime = baselineHistoryStart.duration(to: clock.now)
+        let history = FetchDescriptor<LoggedSet>(predicate: #Predicate { $0.exercise?.id == exerciseID })
+        let historyCount = try context.fetchCount(history)
+        let totalRows = try context.fetchCount(FetchDescriptor<Program>())
+            + context.fetchCount(FetchDescriptor<WorkoutTemplate>())
+            + context.fetchCount(FetchDescriptor<PlannedExercise>())
+            + context.fetchCount(FetchDescriptor<LoggedSet>())
+        #expect(historyCount == 1_200)
+        #expect(totalRows == 1_348)
 
-        let boundedHistoryStart = clock.now
+        var report = ""
+        if let clock {
+            let deletionTime = try clock.measure {
+                _ = try context.fetch(FetchDescriptor<Program>())
+                _ = try context.fetch(FetchDescriptor<WorkoutTemplate>())
+                _ = try context.fetch(FetchDescriptor<PlannedExercise>())
+                _ = try context.fetch(FetchDescriptor<LoggedSet>())
+            }
+            let historyTime = try clock.measure { _ = try context.fetch(history) }
+            report = """
+            Deletion baseline full fetch: \(deletionTime), \(totalRows) rows
+            History baseline full fetch: \(historyTime), \(historyCount) rows
+            """
+        }
+
+        let historyStart = clock?.now
         let page = try ExerciseHistoryViewModel.fetchPage(HistoryPageRequest(
             exerciseID: exerciseID, cutoff: .distantPast, limit: 50,
             excludedPendingDeletionIDs: []
         ), in: context)
-        let boundedHistoryTime = boundedHistoryStart.duration(to: clock.now)
+        let historyTime = historyStart?.duration(to: .now)
 
         var fetched: [DeletionCoordinator.FetchKind] = []
         let batch = DeletionCoordinator(
@@ -62,20 +72,19 @@ struct LargeStoreBenchmarkTests {
             sleep: { _ in try await Task.sleep(for: .seconds(3600)) },
             onFetch: { fetched.append($0) }
         )
-        let boundedDeletionStart = clock.now
+        let deletionStart = clock?.now
         batch.request(target)
         batch.expire(generation: try #require(batch.generation))
-        let boundedDeletionTime = boundedDeletionStart.duration(to: clock.now)
+        let deletionTime = deletionStart?.duration(to: .now)
 
-        #expect(fullHistory.count == 1_200)
         #expect(page.rows.count == 50 && page.hasMore)
         #expect(fetched == [.requestedPrograms])
-        #expect(baselineDeletionRows == 1_348)
-        let report = """
-        Deletion baseline full fetch: \(baselineDeletionTime), \(baselineDeletionRows) rows
-        Deletion targeted commit: \(boundedDeletionTime), 1 requested row
-        History baseline full fetch: \(baselineHistoryTime), \(fullHistory.count) rows
-        History first page: \(boundedHistoryTime), at most 51 rows
+        #expect(try context.fetchCount(FetchDescriptor<Program>()) == 49)
+        guard let historyTime, let deletionTime else { return }
+        report += """
+
+        Deletion targeted commit: \(deletionTime), 1 requested row
+        History first page: \(historyTime), at most 51 rows
         """
         Attachment.record(report, named: "large-store-query-benchmark.txt")
     }
@@ -118,17 +127,17 @@ struct LargeStoreBenchmarkTests {
             predicate: #Predicate { $0.id == programID }
         )).first)
         let model = ProgressOverviewViewModel()
-        let clock = ContinuousClock()
-        let listStart = clock.now
+        let listStart = clock?.now
         let listedIDs = model.showExercises(of: freshProgram)
-        let listTime = listStart.duration(to: clock.now)
+        let listTime = listStart?.duration(to: .now)
 
-        let statsStart = clock.now
+        let statsStart = clock?.now
         await model.refreshStats(for: listedIDs, modelContainer: container)
-        let statsTime = statsStart.duration(to: clock.now)
+        let statsTime = statsStart?.duration(to: .now)
 
         #expect(listedIDs.count == 20)
         #expect(model.overview.summariesByExerciseID.values.reduce(0) { $0 + $1.setCount } == 2_000)
+        guard let listTime, let statsTime else { return }
         let report = """
         Overview list phase, before the first frame: \(listTime), \(listedIDs.count) exercises
         Overview stats phase, in the background: \(statsTime), 2,000 sets

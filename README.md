@@ -46,11 +46,13 @@ RackUITests/            # UI integration tests (XCTest)
 3. Select the `Rack` scheme and an iPhone simulator
 4. Build and run (`Cmd+R`)
 
-Run the unit and UI tests with **Product ▸ Test** (`Cmd+U`) on the iPhone 18 Pro (iOS 27) simulator. See [RackUITests/README.md](RackUITests/README.md) for the UI-test fixtures. GitHub Actions runs the same tests on every pull request and push to `main` ([.github/workflows/ci.yml](.github/workflows/ci.yml)).
+Run both test targets with **Product ▸ Test** (Cmd+U) on the iPhone 18 Pro (iOS 27) simulator. [CI](.github/workflows/ci.yml) runs all unit tests and ten UI scenarios on every pull request and push to main. Related changes also run the extended UI checks. See [test groups and fixtures](RackUITests/README.md) for local runs, larger text, and performance measurements.
 
 No dependencies to install — the project uses only Apple frameworks.
 
 ## Releasing
+
+Before releasing, run **Actions ▸ CI ▸ Run workflow** on the release branch with **Run only the two large-store benchmarks** unchecked. Check that all four test groups pass.
 
 Before the first TestFlight or App Store build, and again after any model change:
 
