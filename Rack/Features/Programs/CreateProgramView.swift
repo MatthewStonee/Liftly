@@ -10,9 +10,7 @@ struct CreateProgramView: View {
     private let viewModel = ProgramsViewModel()
     @State private var name: String
     @State private var description: String
-    @State private var saveAlert: PersistenceAlert?
-    @State private var showingSaveAlert = false
-    @State private var didSave = false
+    @State private var submission = FormSubmission()
 
     init(existingProgram: Program? = nil) {
         self.existingProgram = existingProgram
@@ -53,11 +51,7 @@ struct CreateProgramView: View {
                 Spacer()
 
                 PrimaryButton(isEditing ? "Save Changes" : "Create Program", icon: isEditing ? "checkmark" : "plus") {
-                    if isEditing {
-                        saveChanges()
-                    } else {
-                        createProgram()
-                    }
+                    save()
                 }
                 .disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
@@ -74,33 +68,15 @@ struct CreateProgramView: View {
             }
         }
         .interactiveDismissDisabled(hasChanges)
-        .persistenceAlert(isPresented: $showingSaveAlert, alert: saveAlert)
+        .persistenceAlert($submission.alert)
     }
 
-    private func createProgram() {
-        // Ignore extra taps while the sheet closes after a successful save.
-        guard !didSave else { return }
-
-        switch viewModel.createProgram(name: name, description: description, context: context) {
-        case .success:
-            didSave = true
-            dismiss()
-        case .failure(let error):
-            saveAlert = PersistenceAlert(title: "Couldn't Create Program", error: error)
-            showingSaveAlert = true
-        }
-    }
-
-    private func saveChanges() {
-        guard !didSave, let existingProgram else { return }
-
-        switch viewModel.updateProgram(existingProgram, name: name, description: description, context: context) {
-        case .success:
-            didSave = true
-            dismiss()
-        case .failure(let error):
-            saveAlert = PersistenceAlert(title: "Couldn't Save Program", error: error)
-            showingSaveAlert = true
+    private func save() {
+        submission.submit(isEditing ? "Couldn't Save Program" : "Couldn't Create Program", dismiss: dismiss) {
+            if let existingProgram {
+                return viewModel.updateProgram(existingProgram, name: name, description: description, context: context)
+            }
+            return viewModel.createProgram(name: name, description: description, context: context).map { _ in }
         }
     }
 }

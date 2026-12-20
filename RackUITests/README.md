@@ -19,6 +19,8 @@ membership in `LiftlyUnitTests`.
 - Touch-and-hold reordering of workout days and exercises: accepted and canceled
   drops, no navigation on drop, and persistence after relaunch.
 - Delayed deletion failures while an edit sheet contains an unsaved draft.
+- Days preview hiding a removed exercise immediately and restoring it on Undo.
+- Quick Log keeping the draft after a failed save and accepting a retry.
 - Quick Log prefilling the preceding set while the latest one awaits deletion.
 - History after deleting the only program, range selection, loading failure and Retry, pagination, and Undo.
 - Workout Live Activity start, confirmed switching, stop, relaunch, empty days,

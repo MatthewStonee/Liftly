@@ -179,6 +179,34 @@ final class LiftlyUITests: XCTestCase {
         XCTAssertTrue(app.buttons["history.delete.\(deletedID)"].waitForExistence(timeout: 5))
     }
 
+    func testQuickLogKeepsDraftAndRetriesAfterSaveFailure() {
+        launch("history", extraArguments: ["-LiftlyDebugSaveFailures", "1", "-weightUnit", "lbs"])
+        app.tabBars.buttons["Progress"].tap()
+        let exercise = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "identifier BEGINSWITH %@", "progress.exercise.")).firstMatch
+        XCTAssertTrue(exercise.waitForExistence(timeout: 10))
+        exercise.tap()
+        let logSet = app.buttons["progress.logSet"]
+        XCTAssertTrue(logSet.waitForExistence(timeout: 5))
+        logSet.tap()
+        let weight = app.textFields["quickLog.weight"]
+        XCTAssertTrue(weight.waitForExistence(timeout: 5))
+        weight.tap()
+        weight.typeText("7")
+        let draft = weight.value as? String
+        XCTAssertNotEqual(draft, "120")
+        app.buttons["Log Set"].firstMatch.tap()
+        let alert = app.alerts["Couldn't Log Set"]
+        XCTAssertTrue(alert.waitForExistence(timeout: 5))
+        alert.buttons["OK"].tap()
+        XCTAssertEqual(weight.value as? String, draft)
+        app.buttons["Log Set"].firstMatch.tap()
+        XCTAssertTrue(weight.waitForNonExistence(timeout: 5))
+        logSet.tap()
+        XCTAssertTrue(weight.waitForExistence(timeout: 5))
+        XCTAssertEqual(weight.value as? String, draft)
+    }
+
     func testQuickLogSkipsTheLatestSetDuringUndo() {
         launch("history", extraArguments: ["-LiftlyUITestUndoSeconds", "30", "-weightUnit", "lbs"])
         openHistory()
@@ -199,6 +227,28 @@ final class LiftlyUITests: XCTestCase {
         XCTAssertTrue(app.buttons.matching(identifier: "deletion.undo").firstMatch.exists)
         // The history fixture's two most recent sets weigh 120 and 119 pounds.
         XCTAssertEqual(weight.value as? String, "119")
+    }
+
+    func testDayPreviewHidesRemovedExerciseUntilUndo() {
+        launch("history", extraArguments: ["-LiftlyUITestUndoSeconds", "30"])
+        let program = app.descendants(matching: .any)["program.row.UI History"]
+        XCTAssertTrue(program.waitForExistence(timeout: 10))
+        program.tap()
+        app.segmentedControls.buttons["Days"].tap()
+        let day = app.descendants(matching: .any)["workout.row.Day A"]
+        let preview = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Bench Press")).firstMatch
+        XCTAssertTrue(preview.waitForExistence(timeout: 5))
+        day.tap()
+        app.buttons["Exercise Options"].tap()
+        app.buttons["Delete"].tap()
+        let undo = app.buttons["deletion.undo"].firstMatch
+        XCTAssertTrue(undo.waitForExistence(timeout: 5))
+        app.navigationBars.buttons["UI History"].tap()
+        XCTAssertTrue(day.waitForExistence(timeout: 5))
+        XCTAssertTrue(preview.waitForNonExistence(timeout: 3))
+        XCTAssertTrue(undo.exists)
+        undo.tap()
+        XCTAssertTrue(preview.waitForExistence(timeout: 5))
     }
 
     func testHistoryIsReachableAfterDeletingTheOnlyProgram() {

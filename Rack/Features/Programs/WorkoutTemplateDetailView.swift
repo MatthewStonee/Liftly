@@ -11,22 +11,23 @@ struct WorkoutTemplateDetailView: View {
     @State private var showingRenameSheet = false
     private let viewModel = WorkoutTemplateDetailViewModel()
     @State private var persistenceAlert: PersistenceAlert?
-    @State private var showingPersistenceAlert = false
     @Environment(DeletionCoordinator.self) private var deletionCoordinator: DeletionCoordinator?
 
     var body: some View {
-        let visibleExercises = SiblingOrder.exercises(workout.plannedExercisesList)
-            .filter { deletionCoordinator?.isPending($0) != true }
+        let visibleExercises = SiblingOrder.sorted(workout.visibleExercises(hiding: deletionCoordinator))
         let canReorder = deletionCoordinator?.hasPendingExercises(in: workout) != true
             && !showingExercisePicker
             && visibleExercises.count > 1
 
         ScrollView {
             VStack(spacing: 12) {
-                WorkoutActivityControl(workout: workout)
+                WorkoutActivityControl(workout: workout, visibleExercises: visibleExercises)
 
                 if visibleExercises.isEmpty {
-                    emptyExercisesState
+                    ProgramEmptyState(
+                        icon: "dumbbell", title: "No exercises yet",
+                        message: "Add exercises to define this workout."
+                    )
                 } else {
                     ReorderableForEach(
                         items: visibleExercises,
@@ -56,22 +57,10 @@ struct WorkoutTemplateDetailView: View {
         .appBackground()
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
-                Menu {
-                    Button {
-                        showingRenameSheet = true
-                    } label: {
-                        Label("Rename", systemImage: "pencil")
-                    }
-                    Button(role: .destructive) {
-                        deleteWorkout()
-                    } label: {
-                        Label("Delete Workout Day", systemImage: "trash")
-                    }
-                } label: {
-                    Image(systemName: "ellipsis.circle")
-                        .fontWeight(.semibold)
-                }
-                .accessibilityLabel("Workout Options")
+                ProgramOptionsMenu(
+                    title: "Workout Options", editTitle: "Rename", deleteTitle: "Delete Workout Day",
+                    edit: { showingRenameSheet = true }, delete: deleteWorkout
+                )
             }
         }
         .sheet(isPresented: $showingRenameSheet) {
@@ -82,27 +71,7 @@ struct WorkoutTemplateDetailView: View {
                 addExercise(exercise)
             }.deletionUndoToast(deletionCoordinator)
         }
-        .persistenceAlert(isPresented: $showingPersistenceAlert, alert: persistenceAlert)
-    }
-
-    private var emptyExercisesState: some View {
-        GlassCard {
-            VStack(spacing: 12) {
-                Image(systemName: "dumbbell")
-                    .font(.system(size: 40))
-                    .symbolRenderingMode(.hierarchical)
-                    .foregroundStyle(.blue)
-                    .accessibilityHidden(true)
-                Text("No exercises yet")
-                    .font(.subheadline.bold())
-                Text("Add exercises to define this workout.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .multilineTextAlignment(.center)
-            }
-            .frame(maxWidth: .infinity)
-            .padding(.vertical, 8)
-        }
+        .persistenceAlert($persistenceAlert)
     }
 
     /// Adds the picked exercise. The picker shows failures and stays open for another try.
@@ -115,7 +84,6 @@ struct WorkoutTemplateDetailView: View {
         guard deletionCoordinator?.hasPendingExercises(in: workout) != true else { return }
         if case .failure(let error) = viewModel.reorderExercises(in: workout, orderedIDs: orderedIDs, context: context) {
             persistenceAlert = PersistenceAlert(title: "Couldn't Save Order", error: error)
-            showingPersistenceAlert = true
         }
     }
 
@@ -158,24 +126,10 @@ struct PlannedExerciseRow: View {
                     }
                 }
                 Spacer()
-                Menu {
-                    Button {
-                        showingEdit = true
-                    } label: {
-                        Label("Edit", systemImage: "pencil")
-                    }
-                    Button(role: .destructive) {
-                        onDelete()
-                    } label: {
-                        Label("Delete", systemImage: "trash")
-                    }
-                } label: {
-                    Image(systemName: "ellipsis.circle")
-                        .font(.title3)
-                        .foregroundStyle(.secondary)
-                        .frame(width: 44, height: 44)
-                }
-                .accessibilityLabel("Exercise Options")
+                ProgramOptionsMenu(
+                    title: "Exercise Options", editTitle: "Edit", deleteTitle: "Delete", isInline: true,
+                    edit: { showingEdit = true }, delete: onDelete
+                )
             }
 
             HStack(spacing: 8) {
@@ -209,8 +163,7 @@ struct RenameWorkoutDaySheet: View {
     let workout: WorkoutTemplate
     private let viewModel = WorkoutTemplateDetailViewModel()
     @State private var name: String
-    @State private var saveAlert: PersistenceAlert?
-    @State private var showingSaveAlert = false
+    @State private var submission = FormSubmission()
     @FocusState private var isFocused: Bool
 
     init(workout: WorkoutTemplate) {
@@ -263,16 +216,12 @@ struct RenameWorkoutDaySheet: View {
             }
         }
         .interactiveDismissDisabled(name != workout.name)
-        .persistenceAlert(isPresented: $showingSaveAlert, alert: saveAlert)
+        .persistenceAlert($submission.alert)
     }
 
     private func save() {
-        switch viewModel.renameWorkout(workout, to: name, context: context) {
-        case .success:
-            dismiss()
-        case .failure(let error):
-            saveAlert = PersistenceAlert(title: "Couldn't Rename Workout Day", error: error)
-            showingSaveAlert = true
+        submission.submit("Couldn't Rename Workout Day", dismiss: dismiss) {
+            viewModel.renameWorkout(workout, to: name, context: context)
         }
     }
 }
@@ -289,8 +238,7 @@ struct EditPlannedExerciseView: View {
     @State private var rangeLowerBound: Int
     @State private var rangeUpperBound: Int
     @State private var weightDraft: WeightDraft
-    @State private var saveAlert: PersistenceAlert?
-    @State private var showingSaveAlert = false
+    @State private var submission = FormSubmission()
     @FocusState private var isWeightFieldFocused: Bool
 
     /// Captures the display unit and locale when the sheet opens. An untouched target
@@ -347,27 +295,8 @@ struct EditPlannedExerciseView: View {
                         }
                     }
 
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text("Target Weight (\(weightDraft.input.unit.symbol))")
-                            .font(.subheadline.bold())
-                            .foregroundStyle(.secondary)
-                            .accessibilityHidden(true) // The field carries its own label.
-                        TextField("Optional", text: $weightDraft.text)
-                            .accessibilityLabel("Target weight in \(weightDraft.input.unit.spokenName)")
-                            .keyboardType(.decimalPad)
-                            .focused($isWeightFieldFocused)
-                            .padding(14)
-                            .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 14))
-                            .overlay {
-                                if weightMessage != nil {
-                                    RoundedRectangle(cornerRadius: 14)
-                                        .strokeBorder(Color.red.opacity(0.7), lineWidth: 1)
-                                }
-                            }
-                        if let weightMessage {
-                            WeightValidationMessage(weightMessage)
-                        }
-                    }
+                    WeightField(draft: $weightDraft, blank: .noWeight, focus: $isWeightFieldFocused,
+                                identifier: "plannedExercise.weight")
                 }
                 .padding(20)
             }
@@ -387,12 +316,9 @@ struct EditPlannedExerciseView: View {
                     Button("Cancel") { dismiss() }.foregroundStyle(.secondary)
                 }
             }
-            .onChange(of: repTargetType) { _, _ in
-                normalizeDraftRepTarget()
-            }
         }
         .interactiveDismissDisabled(hasChanges)
-        .persistenceAlert(isPresented: $showingSaveAlert, alert: saveAlert)
+        .persistenceAlert($submission.alert)
     }
 
     @ViewBuilder
@@ -404,7 +330,7 @@ struct EditPlannedExerciseView: View {
             VStack(spacing: 16) {
                 Stepper("Lower Reps: \(rangeLowerBound)", value: $rangeLowerBound, in: 1...rangeUpperBound)
                 Divider().background(.white.opacity(0.1))
-                Stepper("Upper Reps: \(rangeUpperBound)", value: $rangeUpperBound, in: rangeLowerBound...100)
+                Stepper("Upper Reps: \(rangeUpperBound)", value: $rangeUpperBound, in: rangeLowerBound...max(100, rangeLowerBound))
             }
         case .failure:
             VStack(alignment: .leading, spacing: 8) {
@@ -419,33 +345,15 @@ struct EditPlannedExerciseView: View {
         }
     }
 
-    /// Keeps every draft target valid when the type changes, since all of them are saved.
-    private func normalizeDraftRepTarget() {
-        exactReps = max(1, exactReps)
-        rangeLowerBound = max(1, rangeLowerBound)
-        rangeUpperBound = max(rangeLowerBound, rangeUpperBound)
-    }
-
     private func save() {
         guard case .success(let targetWeight) = resolvedTargetWeight else { return }
 
-        let result = viewModel.updatePlannedExercise(
-            planned,
-            sets: sets,
-            repTargetType: repTargetType,
-            exactReps: exactReps,
-            rangeLowerBound: rangeLowerBound,
-            rangeUpperBound: rangeUpperBound,
-            targetWeight: targetWeight,
-            context: context
-        )
-
-        switch result {
-        case .success:
-            dismiss()
-        case .failure(let error):
-            saveAlert = PersistenceAlert(title: "Couldn't Save Exercise", error: error)
-            showingSaveAlert = true
+        submission.submit("Couldn't Save Exercise", dismiss: dismiss) {
+            viewModel.updatePlannedExercise(
+                planned, sets: sets, repTargetType: repTargetType, exactReps: exactReps,
+                rangeLowerBound: rangeLowerBound, rangeUpperBound: rangeUpperBound,
+                targetWeight: targetWeight, context: context
+            )
         }
     }
 }

@@ -14,21 +14,7 @@ struct WorkoutTemplateDetailViewModel {
         context: ModelContext
     ) -> Result<Void, PersistenceCommandError> {
         guard !workout.isDeleted else { return .failure(.unavailable) }
-        guard SiblingOrder.isCompleteOrder(orderedIDs, of: workout.plannedExercisesList.map(\.id)) else {
-            return .failure(.invalidInput)
-        }
-        let orderLookup = Dictionary(uniqueKeysWithValues: orderedIDs.enumerated().map { index, id in
-            (id, index)
-        })
-
-        return commandRunner.perform(in: context) { _ in
-            for exercise in workout.plannedExercisesList {
-                guard let index = orderLookup[exercise.id] else { continue }
-                if exercise.orderIndex != index {
-                    exercise.orderIndex = index
-                }
-            }
-        }
+        return SiblingOrder.reorder(workout.plannedExercisesList, orderedIDs: orderedIDs, in: context, using: commandRunner)
     }
 
     func addExercise(

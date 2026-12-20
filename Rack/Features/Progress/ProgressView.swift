@@ -46,7 +46,7 @@ struct ProgressTabView: View {
                 if viewModel.overview.hasExercises || viewModel.overview.loadFailed {
                     exerciseList
                 } else if viewModel.overview.weeklyVolume != nil {
-                    emptyState(for: overviewSelection.program)
+                    emptyState(for: activeProgram)
                 } else {
                     ProgressView("Loading progress…")
                 }
@@ -78,14 +78,7 @@ struct ProgressTabView: View {
                     scheduleOverviewRefresh()
                 }
             }
-            // Background contexts (startup maintenance) post `didSave` on their own thread,
-            // and iCloud imports arrive only as remote changes, so hop to the main thread
-            // before touching view state.
-            .onReceive(
-                NotificationCenter.default.publisher(for: ModelContext.didSave)
-                    .merge(with: NotificationCenter.default.publisher(for: .persistentStoreRemoteChange))
-                    .receive(on: DispatchQueue.main)
-            ) { _ in
+            .onReceive(StoreChanges.savesAndImports) { _ in
                 scheduleOverviewRefresh()
             }
             .onDisappear {
@@ -98,12 +91,7 @@ struct ProgressTabView: View {
     /// wait for the background load. `onAppear` finishes before the first frame renders.
     private func refreshOverview() {
         overviewRefreshTask?.cancel()
-        let selection = overviewSelection
-        let exerciseIDs = viewModel.showExercises(
-            of: selection.program,
-            excludingWorkoutIDs: selection.excludedWorkoutIDs,
-            excludingPlannedIDs: selection.excludedPlannedIDs
-        )
+        let exerciseIDs = viewModel.showExercises(of: activeProgram, hiding: deletionCoordinator)
         let modelContainer = context.container
         let currentViewModel = viewModel
 
@@ -114,37 +102,16 @@ struct ProgressTabView: View {
 
     private func scheduleOverviewRefresh() {
         overviewRefreshTask?.cancel()
-        let selection = overviewSelection
-        let modelContainer = context.container
-        let currentViewModel = viewModel
-
         overviewRefreshTask = Task { @MainActor in
             try? await Task.sleep(for: .milliseconds(200))
             guard !Task.isCancelled else { return }
-            let exerciseIDs = currentViewModel.showExercises(
-                of: selection.program,
-                excludingWorkoutIDs: selection.excludedWorkoutIDs,
-                excludingPlannedIDs: selection.excludedPlannedIDs
-            )
-            await currentViewModel.refreshStats(for: exerciseIDs, modelContainer: modelContainer)
+            overviewRefreshTask = nil
+            refreshOverview()
         }
     }
 
     private var activeProgram: Program? {
         ProgramActivation.selected(in: activePrograms.filter { deletionCoordinator?.isPending($0) != true })
-    }
-
-    private var overviewSelection: (program: Program?, excludedWorkoutIDs: Set<UUID>, excludedPlannedIDs: Set<UUID>) {
-        guard let program = activeProgram else {
-            return (nil, [], [])
-        }
-        let excludedWorkoutIDs = Set(program.workoutsList.filter {
-            deletionCoordinator?.isPending($0) == true
-        }.map(\.id))
-        let excludedPlannedIDs = Set(program.workoutsList.flatMap { $0.plannedExercisesList }.filter {
-            deletionCoordinator?.isPending($0) == true
-        }.map(\.id))
-        return (program, excludedWorkoutIDs, excludedPlannedIDs)
     }
 
     private var weeklyVolumeCard: some View {
@@ -510,8 +477,7 @@ struct ExerciseProgressView: View {
         .onDisappear {
             viewModel.exerciseDetailDisappeared()
         }
-        .onReceive(NotificationCenter.default.publisher(for: .persistentStoreRemoteChange)
-            .receive(on: DispatchQueue.main)) { _ in
+        .onReceive(StoreChanges.imports) { _ in
             viewModel.refreshExerciseMetrics(for: exercise, context: context, mayHaveDeletions: true)
         }
         .onReceive(NotificationCenter.default.publisher(for: LoggedSetChange.didCommit)) { notification in

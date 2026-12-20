@@ -500,8 +500,8 @@ struct P2RegressionTests {
 
         let reopened = try TestStore.makeOnDiskContainer(at: storeURL)
         let workouts = try reopened.mainContext.fetch(FetchDescriptor<WorkoutTemplate>())
-        #expect(SiblingOrder.workouts(workouts).map(\.name) == ["Three", "Two", "One"])
-        #expect(SiblingOrder.workouts(workouts).map(\.orderIndex) == [0, 1, 2])
+        #expect(SiblingOrder.sorted(workouts).map(\.name) == ["Three", "Two", "One"])
+        #expect(SiblingOrder.sorted(workouts).map(\.orderIndex) == [0, 1, 2])
     }
 
     @Test func reorderMovePlacesSourcesBeforeTheDestination() {

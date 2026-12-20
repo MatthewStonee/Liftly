@@ -143,34 +143,10 @@ enum ExerciseLibrary {
         }
         let descriptor = FetchDescriptor<PlannedExercise>(predicate: invalidRepTarget)
         let plannedExercises = try context.fetch(descriptor)
-
-        var didChange = false
         for plannedExercise in plannedExercises {
-            let normalizedReps = max(1, plannedExercise.reps)
-            if plannedExercise.reps != normalizedReps {
-                plannedExercise.reps = normalizedReps
-                didChange = true
-            }
-
-            let normalizedLowerBound = max(1, plannedExercise.repRangeLowerBound)
-            if plannedExercise.repRangeLowerBound != normalizedLowerBound {
-                plannedExercise.repRangeLowerBound = normalizedLowerBound
-                didChange = true
-            }
-
-            let normalizedUpperBound = max(normalizedLowerBound, plannedExercise.repRangeUpperBound)
-            if plannedExercise.repRangeUpperBound != normalizedUpperBound {
-                plannedExercise.repRangeUpperBound = normalizedUpperBound
-                didChange = true
-            }
-
-            if PlannedRepTargetType(rawValue: plannedExercise.repTargetTypeRaw) == nil {
-                plannedExercise.repTargetTypeRaw = PlannedRepTargetType.exact.rawValue
-                didChange = true
-            }
+            plannedExercise.normalizeRepTarget()
         }
-
-        return didChange
+        return !plannedExercises.isEmpty
     }
 
     fileprivate nonisolated static func markSeeded(in defaults: UserDefaults) {

@@ -1,4 +1,5 @@
 import ActivityKit
+import Combine
 import Foundation
 import Observation
 import SwiftData
@@ -86,7 +87,7 @@ final class WorkoutActivityCoordinator {
     @ObservationIgnored private var tail: Task<Void, Never>?
     @ObservationIgnored private var observationTasks: [Task<Void, Never>] = []
     @ObservationIgnored private var watchedActivityIDs: Set<String> = []
-    @ObservationIgnored private var notificationTokens: [NSObjectProtocol] = []
+    @ObservationIgnored private var storeChanges: AnyCancellable?
 
     init(store: AppDataStore, client: any WorkoutActivityClient, loadSnapshot: ((UUID, DeletionCoordinator?) async throws -> WorkoutActivitySnapshot)? = nil) {
         let repository = WorkoutActivityRepository(store: store)
@@ -107,14 +108,11 @@ final class WorkoutActivityCoordinator {
     /// Production-only subscriptions. Notifications from background contexts are
     /// delivered to MainActor before touching observable state or SwiftData.
     private func beginObserving() {
-        for name in [ModelContext.didSave, Notification.Name.persistentStoreRemoteChange] {
-            let token = NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
-                Task { @MainActor in
-                    guard let self, self.current != nil else { return }
-                    await self.refresh()
-                }
+        storeChanges = StoreChanges.savesAndImports.sink { [weak self] _ in
+            Task { @MainActor in
+                guard let self, self.current != nil else { return }
+                await self.refresh()
             }
-            notificationTokens.append(token)
         }
         for activity in Activity<WorkoutActivityAttributes>.activities { watch(activity) }
         observationTasks.append(Task { @MainActor [weak self] in

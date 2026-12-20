@@ -128,7 +128,7 @@ private struct LoadedAppView: View {
             }
             // Coalesce a burst of iCloud imports. The same actor serializes repair
             // passes, and a pass that finds no changes never triggers another save.
-            .onReceive(NotificationCenter.default.publisher(for: .persistentStoreRemoteChange)
+            .onReceive(StoreChanges.imports
                 .debounce(for: .milliseconds(500), scheduler: DispatchQueue.main)) { _ in
                 guard let repairs else { return }
                 Task { await AppDataStore.repairAfterImport(repairs) }

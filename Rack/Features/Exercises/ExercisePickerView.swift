@@ -12,9 +12,7 @@ struct ExercisePickerView: View {
     @State private var debouncedSearchText = ""
     @State private var selectedMuscle: MuscleGroup? = nil
     @State private var showingCreate = false
-    @State private var selectionAlert: PersistenceAlert?
-    @State private var showingSelectionAlert = false
-    @State private var didSelect = false
+    @State private var submission = FormSubmission()
 
     init(onSelect: @escaping (Exercise) -> Result<Void, PersistenceCommandError>) {
         self.onSelect = onSelect
@@ -66,24 +64,13 @@ struct ExercisePickerView: View {
             .sheet(isPresented: $showingCreate) {
                 CreateExerciseView().deletionUndoToast(deletionCoordinator)
             }
-            .persistenceAlert(isPresented: $showingSelectionAlert, alert: selectionAlert)
+            .persistenceAlert($submission.alert)
         }
     }
 
     private func select(_ exercise: Exercise) {
-        // Ignore extra taps while the picker closes after adding an exercise.
-        guard !didSelect else { return }
-
-        switch onSelect(exercise) {
-        case .success:
-            didSelect = true
-            dismiss()
-        case .failure(let error):
-            selectionAlert = PersistenceAlert(title: "Couldn't Add Exercise", error: error)
-            showingSelectionAlert = true
-        }
+        submission.submit("Couldn't Add Exercise", dismiss: dismiss) { onSelect(exercise) }
     }
-
 
     private var muscleFilter: some View {
         ScrollView(.horizontal, showsIndicators: false) {
@@ -257,9 +244,7 @@ struct CreateExerciseView: View {
     @State private var name: String
     @State private var muscleGroup: MuscleGroup
     @State private var equipment: Equipment
-    @State private var saveAlert: PersistenceAlert?
-    @State private var showingSaveAlert = false
-    @State private var didSave = false
+    @State private var submission = FormSubmission()
 
     init(existingExercise: Exercise? = nil) {
         self.existingExercise = existingExercise
@@ -276,7 +261,7 @@ struct CreateExerciseView: View {
 
     private var isDuplicateName: Bool {
         // After a save, the list already holds this name while the sheet animates away.
-        !didSave && viewModel.isDuplicateName(trimmedName, among: exercises, excluding: existingExercise?.id)
+        !submission.didSave && viewModel.isDuplicateName(trimmedName, among: exercises, excluding: existingExercise?.id)
     }
 
     private var canSave: Bool {
@@ -340,34 +325,20 @@ struct CreateExerciseView: View {
             }
         }
         .interactiveDismissDisabled(hasChanges)
-        .persistenceAlert(isPresented: $showingSaveAlert, alert: saveAlert)
+        .persistenceAlert($submission.alert)
     }
 
     private func save() {
-        // Ignore extra taps while the sheet closes after a successful save.
-        guard !didSave, canSave else { return }
-
-        let result: Result<Void, PersistenceCommandError>
-        if let existingExercise {
-            result = viewModel.updateExercise(
-                existingExercise, name: name, muscleGroup: muscleGroup, equipment: equipment, context: context
-            )
-        } else {
-            result = viewModel.createExercise(
+        guard canSave else { return }
+        submission.submit(isEditing ? "Couldn't Save Exercise" : "Couldn't Create Exercise", dismiss: dismiss) {
+            if let existingExercise {
+                return viewModel.updateExercise(
+                    existingExercise, name: name, muscleGroup: muscleGroup, equipment: equipment, context: context
+                )
+            }
+            return viewModel.createExercise(
                 name: name, muscleGroup: muscleGroup, equipment: equipment, context: context
             ).map { _ in }
-        }
-
-        switch result {
-        case .success:
-            didSave = true
-            dismiss()
-        case .failure(let error):
-            saveAlert = PersistenceAlert(
-                title: isEditing ? "Couldn't Save Exercise" : "Couldn't Create Exercise",
-                error: error
-            )
-            showingSaveAlert = true
         }
     }
 }

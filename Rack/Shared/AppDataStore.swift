@@ -1,3 +1,4 @@
+import Combine
 import Foundation
 import SwiftData
 import OSLog
@@ -166,4 +167,19 @@ extension Notification.Name {
     /// iCloud import or another process changes the store. SwiftData's `didSave` doesn't
     /// cover those changes.
     static let persistentStoreRemoteChange = Notification.Name("NSPersistentStoreRemoteChangeNotification")
+}
+
+/// Background saves and iCloud imports may arrive off the main thread.
+/// Detail screens watch imports plus targeted LoggedSetChange events only.
+enum StoreChanges {
+    static var imports: some Publisher<Notification, Never> {
+        NotificationCenter.default.publisher(for: .persistentStoreRemoteChange)
+            .receive(on: DispatchQueue.main)
+    }
+
+    static var savesAndImports: some Publisher<Notification, Never> {
+        NotificationCenter.default.publisher(for: ModelContext.didSave)
+            .receive(on: DispatchQueue.main)
+            .merge(with: imports)
+    }
 }

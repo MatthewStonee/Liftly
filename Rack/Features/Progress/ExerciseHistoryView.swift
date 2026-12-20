@@ -105,8 +105,7 @@ struct ExerciseHistoryView: View {
                 notification, exerciseID: exercise.id, context: context, excluding: pendingIDs
             )
         }
-        .onReceive(NotificationCenter.default.publisher(for: .persistentStoreRemoteChange)
-            .receive(on: DispatchQueue.main)) { _ in
+        .onReceive(StoreChanges.imports) { _ in
             refresh()
         }
         .onChange(of: pendingIDs) { _, _ in

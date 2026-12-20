@@ -53,7 +53,7 @@ final class Program {
     }
 
     var sortedWorkouts: [WorkoutTemplate] {
-        SiblingOrder.workouts(workoutsList)
+        SiblingOrder.sorted(workoutsList)
     }
 }
 
@@ -84,7 +84,7 @@ final class WorkoutTemplate {
     }
 
     var sortedExercises: [PlannedExercise] {
-        SiblingOrder.exercises(plannedExercisesList)
+        SiblingOrder.sorted(plannedExercisesList)
     }
 }
 
@@ -124,52 +124,43 @@ final class PlannedExercise {
         normalizeRepTarget()
     }
 
-    var repTargetType: PlannedRepTargetType {
-        get { PlannedRepTargetType(rawValue: repTargetTypeRaw) ?? .exact }
-        set { repTargetTypeRaw = newValue.rawValue }
+    nonisolated var repTargetType: PlannedRepTargetType {
+        PlannedRepTargetType(rawValue: repTargetTypeRaw) ?? .exact
     }
 
-    var exactRepTarget: Int {
-        max(1, reps)
+    nonisolated var exactRepTarget: Int { max(1, reps) }
+
+    nonisolated var repRange: ClosedRange<Int> {
+        Self.normalizedRange(lower: repRangeLowerBound, upper: repRangeUpperBound)
     }
 
-    var repRange: ClosedRange<Int> {
-        let lowerBound = max(1, repRangeLowerBound)
-        let upperBound = max(lowerBound, repRangeUpperBound)
-        return lowerBound...upperBound
+    private nonisolated static func normalizedRange(lower: Int, upper: Int) -> ClosedRange<Int> {
+        let start = max(1, lower)
+        return start...max(start, upper)
     }
 
-    func configureRepTarget(
+    /// Used by new plans and by the maintenance actor repairing imported values.
+    nonisolated func normalizeRepTarget() {
+        configureRepTarget(repTargetType, exactReps: reps,
+                           rangeLowerBound: repRangeLowerBound, rangeUpperBound: repRangeUpperBound)
+    }
+
+    nonisolated func configureRepTarget(
         _ type: PlannedRepTargetType,
-        exactReps: Int? = nil,
-        rangeLowerBound: Int? = nil,
-        rangeUpperBound: Int? = nil
+        exactReps: Int,
+        rangeLowerBound: Int,
+        rangeUpperBound: Int
     ) {
+        let range = Self.normalizedRange(lower: rangeLowerBound, upper: rangeUpperBound)
         setIfChanged(\.repTargetTypeRaw, type.rawValue)
-        if let exactReps {
-            setIfChanged(\.reps, max(1, exactReps))
-        }
-        if let rangeLowerBound {
-            setIfChanged(\.repRangeLowerBound, max(1, rangeLowerBound))
-        }
-        if let rangeUpperBound {
-            setIfChanged(\.repRangeUpperBound, max(1, rangeUpperBound))
-        }
-        normalizeRepTarget()
-    }
-
-    func normalizeRepTarget() {
-        setIfChanged(\.reps, max(1, reps))
-        setIfChanged(\.repRangeLowerBound, max(1, repRangeLowerBound))
-        setIfChanged(\.repRangeUpperBound, max(repRangeLowerBound, repRangeUpperBound))
-        if PlannedRepTargetType(rawValue: repTargetTypeRaw) == nil {
-            repTargetTypeRaw = PlannedRepTargetType.exact.rawValue
-        }
+        setIfChanged(\.reps, max(1, exactReps))
+        setIfChanged(\.repRangeLowerBound, range.lowerBound)
+        setIfChanged(\.repRangeUpperBound, range.upperBound)
     }
 
     /// SwiftData counts assigning an equal value as a change, so an untouched form would
     /// still save and sync. Write only values that differ.
-    private func setIfChanged<Value: Equatable>(
+    private nonisolated func setIfChanged<Value: Equatable>(
         _ keyPath: ReferenceWritableKeyPath<PlannedExercise, Value>,
         _ value: Value
     ) {

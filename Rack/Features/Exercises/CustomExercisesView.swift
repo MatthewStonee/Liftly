@@ -60,11 +60,7 @@ struct CustomExercisesView: View {
         .onAppear { refreshUsage() }
         .onChange(of: customExercises.map(\.id)) { _, _ in refreshUsage() }
         // Saves elsewhere and iCloud imports can change what's in use.
-        .onReceive(
-            NotificationCenter.default.publisher(for: ModelContext.didSave)
-                .merge(with: NotificationCenter.default.publisher(for: .persistentStoreRemoteChange))
-                .receive(on: DispatchQueue.main)
-        ) { _ in
+        .onReceive(StoreChanges.savesAndImports) { _ in
             refreshUsage()
         }
     }

@@ -420,11 +420,11 @@ struct ProgressViewModelCommandTests {
         try plan(row, in: pull)
         let pendingCurl = try plan(curl, in: push)
 
-        let listedIDs = viewModel.showExercises(
-            of: program,
-            excludingWorkoutIDs: [pull.id],
-            excludingPlannedIDs: [pendingCurl.id]
-        )
+        let pending = DeletionCoordinator(context: context, alertCenter: PersistenceAlertCenter())
+        pending.request(pull)
+        pending.request(pendingCurl)
+        defer { pending.undo() }
+        let listedIDs = viewModel.showExercises(of: program, hiding: pending)
 
         // Each exercise once, by name, without a pending day's or pending entry's exercises.
         #expect(viewModel.overview.programExercises.map(\.name) == ["Bench Press", "Squat"])
@@ -480,7 +480,10 @@ struct ProgressViewModelCommandTests {
         #expect(viewModel.overview.weeklyVolume == 500)
 
         // Dropping one leaves the other stats and all-exercise volume intact.
-        viewModel.showExercises(of: program, excludingPlannedIDs: [squatEntry.id])
+        let pending = DeletionCoordinator(context: context, alertCenter: PersistenceAlertCenter())
+        pending.request(squatEntry)
+        defer { pending.undo() }
+        viewModel.showExercises(of: program, hiding: pending)
         #expect(viewModel.overview.programExercises.map(\.id) == [bench.id])
         #expect(Array(viewModel.overview.summariesByExerciseID.keys) == [bench.id])
         #expect(viewModel.overview.weeklyVolume == 500)

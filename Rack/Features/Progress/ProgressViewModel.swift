@@ -129,14 +129,10 @@ final class ProgressViewModel {
     /// replaces them.
     /// - Returns: The listed exercises' IDs, for `refreshStats`.
     @MainActor @discardableResult
-    func showExercises(
-        of activeProgram: Program?,
-        excludingWorkoutIDs: Set<UUID> = [],
-        excludingPlannedIDs: Set<UUID> = []
-    ) -> [UUID] {
+    func showExercises(of activeProgram: Program?, hiding coordinator: DeletionCoordinator? = nil) -> [UUID] {
         var exercisesByID: [UUID: Exercise] = [:]
-        for workout in activeProgram?.workoutsList ?? [] where !excludingWorkoutIDs.contains(workout.id) {
-            for plannedExercise in workout.plannedExercisesList where !excludingPlannedIDs.contains(plannedExercise.id) {
+        for workout in activeProgram?.visibleWorkouts(hiding: coordinator) ?? [] {
+            for plannedExercise in workout.visibleExercises(hiding: coordinator) {
                 guard let exercise = plannedExercise.exercise else { continue }
                 exercisesByID[exercise.id] = exercise
             }

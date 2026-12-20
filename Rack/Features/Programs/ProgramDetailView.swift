@@ -11,13 +11,11 @@ struct ProgramDetailView: View {
     @State private var showingEditProgram = false
     private let viewModel = ProgramsViewModel()
     @State private var persistenceAlert: PersistenceAlert?
-    @State private var showingPersistenceAlert = false
     @Environment(DeletionCoordinator.self) private var deletionCoordinator: DeletionCoordinator?
     @AppStorage("programDetailViewMode") private var detailMode: ProgramDetailMode = .days
 
     var body: some View {
-        let visibleWorkouts = SiblingOrder.workouts(program.workoutsList)
-            .filter { deletionCoordinator?.isPending($0) != true }
+        let visibleWorkouts = SiblingOrder.sorted(program.visibleWorkouts(hiding: deletionCoordinator))
         let canReorder = deletionCoordinator?.hasPendingWorkouts(in: program) != true
             && !showingAddWorkout
             && visibleWorkouts.count > 1
@@ -29,12 +27,15 @@ struct ProgramDetailView: View {
                     viewModePicker
 
                     if visibleWorkouts.isEmpty {
-                        emptyWorkoutsState
+                        ProgramEmptyState(
+                            icon: "calendar.badge.plus", title: "No workout days yet",
+                            message: "Add workout days to build your program structure."
+                        )
                         addWorkoutButton
                     } else if detailMode == .overview {
                         GlassEffectContainer(spacing: 12) {
                             ProgramOverviewView(days: visibleWorkouts.map {
-                                ProgramOverviewDay(workout: $0, exercises: $0.sortedExercises)
+                                ProgramOverviewDay(workout: $0, exercises: visibleExercises(in: $0))
                             })
                         }
                     } else {
@@ -45,7 +46,7 @@ struct ProgramDetailView: View {
                                 commitWorkoutOrder(orderedIDs)
                             }
                         ) { workout in
-                            WorkoutTemplateRow(workout: workout, exercises: workout.sortedExercises)
+                            WorkoutTemplateRow(workout: workout, exercises: visibleExercises(in: workout))
                                 .accessibilityElement(children: .contain)
                                 .accessibilityLabel(workout.name)
                                 .accessibilityIdentifier("workout.row.\(workout.name)")
@@ -80,29 +81,21 @@ struct ProgramDetailView: View {
         .appBackground()
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
-                Menu {
-                    Button {
-                        showingEditProgram = true
-                    } label: {
-                        Label("Edit Program", systemImage: "pencil")
-                    }
-                    Button(role: .destructive) {
-                        deleteProgram()
-                    } label: {
-                        Label("Delete Program", systemImage: "trash")
-                    }
-                } label: {
-                    Image(systemName: "ellipsis.circle")
-                        .fontWeight(.semibold)
-                }
-                .accessibilityLabel("Program Options")
+                ProgramOptionsMenu(
+                    title: "Program Options", editTitle: "Edit Program", deleteTitle: "Delete Program",
+                    edit: { showingEditProgram = true }, delete: deleteProgram
+                )
                 .disabled(showingAddWorkout)
             }
         }
         .sheet(isPresented: $showingEditProgram) {
             CreateProgramView(existingProgram: program).deletionUndoToast(deletionCoordinator)
         }
-        .persistenceAlert(isPresented: $showingPersistenceAlert, alert: persistenceAlert)
+        .persistenceAlert($persistenceAlert)
+    }
+
+    private func visibleExercises(in workout: WorkoutTemplate) -> [PlannedExercise] {
+        SiblingOrder.sorted(workout.visibleExercises(hiding: deletionCoordinator))
     }
 
     private func programHero(counts: ProgramCounts) -> some View {
@@ -120,20 +113,7 @@ struct ProgramDetailView: View {
                     .foregroundStyle(.secondary)
             }
 
-            GlassEffectContainer(spacing: 12) {
-                HStack(spacing: 12) {
-                    StatBadge(
-                        value: "\(counts.days)",
-                        label: counts.days == 1 ? "Day" : "Days",
-                        style: .hero
-                    )
-                    StatBadge(
-                        value: "\(counts.exercises)",
-                        label: counts.exercises == 1 ? "Exercise" : "Exercises",
-                        style: .hero
-                    )
-                }
-            }
+            ProgramCountBadges(counts: counts)
             .padding(.top, 4)
 
             if !isActive {
@@ -215,26 +195,6 @@ struct ProgramDetailView: View {
         }
     }
 
-    private var emptyWorkoutsState: some View {
-        GlassCard {
-            VStack(spacing: 12) {
-                Image(systemName: "calendar.badge.plus")
-                    .font(.system(size: 40))
-                    .symbolRenderingMode(.hierarchical)
-                    .foregroundStyle(.blue)
-                    .accessibilityHidden(true)
-                Text("No workout days yet")
-                    .font(.subheadline.bold())
-                Text("Add workout days to build your program structure.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .multilineTextAlignment(.center)
-            }
-            .frame(maxWidth: .infinity)
-            .padding(.vertical, 8)
-        }
-    }
-
     private func deleteProgram() {
         onDeleteProgram?()
         dismiss()
@@ -261,26 +221,21 @@ struct ProgramDetailView: View {
             hideAddWorkoutOverlay()
         case .failure(let error):
             // Keep the overlay open so the typed name can be submitted again.
-            presentPersistenceAlert(title: "Couldn't Add Workout Day", error: error)
+            persistenceAlert = PersistenceAlert(title: "Couldn't Add Workout Day", error: error)
         }
     }
 
     private func setProgramActive() {
         if case .failure(let error) = viewModel.setActive(program, context: context) {
-            presentPersistenceAlert(title: "Couldn't Set Active Program", error: error)
+            persistenceAlert = PersistenceAlert(title: "Couldn't Set Active Program", error: error)
         }
     }
 
     private func commitWorkoutOrder(_ orderedIDs: [UUID]) {
         guard deletionCoordinator?.hasPendingWorkouts(in: program) != true else { return }
         if case .failure(let error) = viewModel.reorderWorkouts(in: program, orderedIDs: orderedIDs, context: context) {
-            presentPersistenceAlert(title: "Couldn't Save Order", error: error)
+            persistenceAlert = PersistenceAlert(title: "Couldn't Save Order", error: error)
         }
-    }
-
-    private func presentPersistenceAlert(title: String, error: PersistenceCommandError) {
-        persistenceAlert = PersistenceAlert(title: title, error: error)
-        showingPersistenceAlert = true
     }
 }
 

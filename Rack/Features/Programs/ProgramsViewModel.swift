@@ -59,21 +59,7 @@ struct ProgramsViewModel {
         context: ModelContext
     ) -> Result<Void, PersistenceCommandError> {
         guard !program.isDeleted else { return .failure(.unavailable) }
-        guard SiblingOrder.isCompleteOrder(orderedIDs, of: program.workoutsList.map(\.id)) else {
-            return .failure(.invalidInput)
-        }
-        let orderLookup = Dictionary(uniqueKeysWithValues: orderedIDs.enumerated().map { index, id in
-            (id, index)
-        })
-
-        return commandRunner.perform(in: context) { _ in
-            for workout in program.workoutsList {
-                guard let index = orderLookup[workout.id] else { continue }
-                if workout.orderIndex != index {
-                    workout.orderIndex = index
-                }
-            }
-        }
+        return SiblingOrder.reorder(program.workoutsList, orderedIDs: orderedIDs, in: context, using: commandRunner)
     }
 
     func addWorkout(
@@ -108,6 +94,20 @@ struct ProgramsViewModel {
     }
 }
 
+// Screen projections exclude pending deletions. Writes and Live Activity snapshots
+// still use the complete persisted relationships until the batch commits.
+extension Program {
+    @MainActor func visibleWorkouts(hiding coordinator: DeletionCoordinator?) -> [WorkoutTemplate] {
+        workoutsList.filter { coordinator?.isPending($0) != true }
+    }
+}
+
+extension WorkoutTemplate {
+    @MainActor func visibleExercises(hiding coordinator: DeletionCoordinator?) -> [PlannedExercise] {
+        plannedExercisesList.filter { coordinator?.isPending($0) != true }
+    }
+}
+
 /// The day and exercise counts a program shows. Items waiting out their Undo window
 /// are left out, so the numbers match the rows on screen.
 struct ProgramCounts: Equatable {
@@ -115,10 +115,10 @@ struct ProgramCounts: Equatable {
     let exercises: Int
 
     init(_ program: Program, hiding coordinator: DeletionCoordinator?) {
-        let visibleDays = program.workoutsList.filter { coordinator?.isPending($0) != true }
+        let visibleDays = program.visibleWorkouts(hiding: coordinator)
         days = visibleDays.count
         exercises = visibleDays.reduce(0) { total, day in
-            total + day.plannedExercisesList.filter { coordinator?.isPending($0) != true }.count
+            total + day.visibleExercises(hiding: coordinator).count
         }
     }
 
