@@ -1,4 +1,5 @@
 #if DEBUG
+import ActivityKit
 import Foundation
 import SwiftData
 
@@ -8,6 +9,7 @@ enum DebugUITestFixture {
     struct Configuration {
         let name: String
         let id: String
+        var seededKey: String { "LiftlyUITestFixtureSeeded-\(id)" }
     }
 
     enum FixtureError: Error {
@@ -27,6 +29,21 @@ enum DebugUITestFixture {
               id.unicodeScalars.allSatisfy({ CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-")).contains($0) })
         else { return nil }
         return Configuration(name: name, id: id)
+    }
+
+    private static let activityDayIDs = (1...6).map {
+        UUID(uuidString: String(format: "00000000-0000-0000-0000-%012d", $0))!
+    }
+
+    /// ActivityKit can outlive a failed UI test. Only remove fixture cards, once
+    /// before a new fixture is seeded. Its own relaunch must restore the card.
+    static func resetLiveActivitiesIfNeeded() async {
+        guard let fixture = current, fixture.name == "liveActivity",
+              !UserDefaults.standard.bool(forKey: fixture.seededKey) else { return }
+        for activity in Activity<WorkoutActivityAttributes>.activities
+            where activityDayIDs.contains(activity.content.state.workoutID) {
+            await activity.end(nil, dismissalPolicy: .immediate)
+        }
     }
 
     /// Allows slower UI automation to finish its draft before the delayed failure.
@@ -51,11 +68,10 @@ enum DebugUITestFixture {
         let context = container.mainContext
         context.autosaveEnabled = false
 
-        let seededKey = "LiftlyUITestFixtureSeeded-\(fixture.id)"
-        if !UserDefaults.standard.bool(forKey: seededKey) {
+        if !UserDefaults.standard.bool(forKey: fixture.seededKey) {
             try seed(fixture.name, in: context)
             try context.save()
-            UserDefaults.standard.set(true, forKey: seededKey)
+            UserDefaults.standard.set(true, forKey: fixture.seededKey)
         }
         return container
     }
@@ -80,7 +96,7 @@ enum DebugUITestFixture {
         for (index, dayName) in dayNames.enumerated() {
             let day = WorkoutTemplate(name: dayName, orderIndex: index)
             if name == "liveActivity" {
-                day.id = UUID(uuidString: String(format: "00000000-0000-0000-0000-%012d", index + 1))!
+                day.id = activityDayIDs[index]
             }
             day.program = program
             context.insert(day)

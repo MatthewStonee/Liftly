@@ -15,7 +15,8 @@ final class LiftlyUITests: XCTestCase {
     }
 
     override func tearDown() {
-        if let run = testRun, !run.hasSucceeded, app.state == .runningForeground {
+        // hasSucceeded is still false during tearDown, even on a passing run.
+        if let run = testRun, run.totalFailureCount > 0, app.state == .runningForeground {
             let screenshot = XCTAttachment(screenshot: app.screenshot())
             screenshot.lifetime = .keepAlways
             add(screenshot)
@@ -29,21 +30,6 @@ final class LiftlyUITests: XCTestCase {
     private func launch(_ fixture: String, extraArguments: [String] = []) {
         app.launchArguments = ["-LiftlyUITestFixture", fixture, fixtureID] + extraArguments
         app.launch()
-    }
-
-    private func clearRunningWorkoutReference() {
-        // ActivityKit survives app termination and failed UI tests. Each fixture
-        // has the same link UUIDs, so explicitly clear a previous test's card.
-        for suffix in ["006", "005", "004", "002", "001"] {
-            app.open(URL(string: "liftly://workout/00000000-0000-0000-0000-000000000\(suffix)")!)
-            let control = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "workout.liveActivity.")).firstMatch
-            XCTAssertTrue(control.waitForExistence(timeout: 10))
-            let stop = app.buttons["workout.liveActivity.stop"]
-            if stop.exists {
-                stop.tap()
-                XCTAssertTrue(app.buttons["workout.liveActivity.show"].waitForExistence(timeout: 10))
-            }
-        }
     }
 
     private func openHistory() {
@@ -310,7 +296,6 @@ final class LiftlyUITests: XCTestCase {
 
     func testLiveActivityStartSwitchStopAndEmptyDay() {
         launch("liveActivity")
-        clearRunningWorkoutReference()
         app.open(URL(string: "liftly://workout/00000000-0000-0000-0000-000000000001")!)
         let show = app.buttons["workout.liveActivity.show"]
         let stop = app.buttons["workout.liveActivity.stop"]
@@ -373,7 +358,6 @@ final class LiftlyUITests: XCTestCase {
 
     func testOverviewLiveActivityStartStopAndDetailStayInSync() {
         launch("liveActivity")
-        clearRunningWorkoutReference()
         openLiveActivityOverview()
 
         let toggle = overviewDayToggle("001")
@@ -423,7 +407,6 @@ final class LiftlyUITests: XCTestCase {
 
     func testOverviewLiveActivitySwitchAndEmptyDay() {
         launch("liveActivity")
-        clearRunningWorkoutReference()
         openLiveActivityOverview()
 
         let firstToggle = overviewDayToggle("001")
@@ -472,7 +455,6 @@ final class LiftlyUITests: XCTestCase {
 
     func testWorkoutLinksColdLaunchAndMissingDay() {
         launch("liveActivity")
-        clearRunningWorkoutReference()
         app.terminate()
         app.open(URL(string: "liftly://workout/00000000-0000-0000-0000-000000000001")!)
         XCTAssertTrue(app.buttons["workout.liveActivity.show"].waitForExistence(timeout: 10))
@@ -525,7 +507,6 @@ final class LiftlyUITests: XCTestCase {
 
     func testNineAndTenExerciseOverviewsWithoutPaging() {
         launch("liveActivity")
-        clearRunningWorkoutReference()
         for (suffix, count) in [("004", 9), ("005", 10)] {
             showWorkoutDay(suffix)
             let springboard = openNotificationCenter()
@@ -552,9 +533,11 @@ final class LiftlyUITests: XCTestCase {
         }
     }
 
+    // A cold Shortcuts runner can take over 20 seconds to deliver the intent.
+    private let pagingIntentTimeout: TimeInterval = 45
+
     func testLiveActivityPagesOnNotificationCenter() {
         launch("liveActivity")
-        clearRunningWorkoutReference()
         showWorkoutDay("006")
         let springboard = openNotificationCenter()
         let next = springboard.buttons["Next exercises"]
@@ -569,7 +552,7 @@ final class LiftlyUITests: XCTestCase {
         for index in 0..<6 { XCTAssertTrue(springboard.staticTexts["workout.activity.exercise.\(index)"].exists) }
         keepScreenshot(springboard, name: "Names-only overflow first page")
         next.tap()
-        XCTAssertTrue(springboard.staticTexts["7–11 of 11 exercises"].waitForExistence(timeout: 10))
+        XCTAssertTrue(springboard.staticTexts["7–11 of 11 exercises"].waitForExistence(timeout: pagingIntentTimeout))
         for index in 6..<11 { XCTAssertTrue(springboard.staticTexts["workout.activity.exercise.\(index)"].exists) }
         next.tap()
         XCTAssertTrue(app.navigationBars["Eleven Exercises"].waitForExistence(timeout: 10))
@@ -577,7 +560,7 @@ final class LiftlyUITests: XCTestCase {
         XCTAssertTrue(springboard.staticTexts["7–11 of 11 exercises"].exists)
         keepScreenshot(springboard, name: "Names-only overflow last page")
         previous.tap()
-        XCTAssertTrue(springboard.staticTexts["1–6 of 11 exercises"].waitForExistence(timeout: 10))
+        XCTAssertTrue(springboard.staticTexts["1–6 of 11 exercises"].waitForExistence(timeout: pagingIntentTimeout))
         XCUIDevice.shared.press(.home)
         Thread.sleep(forTimeInterval: 1)
         springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.037)).press(forDuration: 1)
@@ -595,7 +578,6 @@ final class LiftlyUITests: XCTestCase {
             throw XCTSkip("Run this scenario with simulator content_size extra-extra-extra-large or an accessibility size.")
         }
         launch("liveActivity")
-        clearRunningWorkoutReference()
         showWorkoutDay("005")
         let springboard = openNotificationCenter()
         let next = springboard.buttons["Next exercises"]
@@ -620,7 +602,8 @@ final class LiftlyUITests: XCTestCase {
             if indices.max() == 9 { break }
             let expectedFirst = try XCTUnwrap(indices.max()) + 1
             next.tap()
-            XCTAssertTrue(springboard.staticTexts["workout.activity.exercise.\(expectedFirst)"].waitForExistence(timeout: 10))
+            XCTAssertTrue(springboard.staticTexts["workout.activity.exercise.\(expectedFirst)"]
+                .waitForExistence(timeout: pagingIntentTimeout))
         }
         XCTAssertEqual(reached, Set(0..<10))
         keepScreenshot(springboard, name: "Names-only larger-text final page")

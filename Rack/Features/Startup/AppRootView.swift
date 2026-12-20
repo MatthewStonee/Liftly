@@ -30,6 +30,9 @@ struct AppRootView: View {
             if let id = WorkoutActivityLink.workoutID(from: url) { pendingWorkoutLink = id }
         }
         .task {
+            #if DEBUG
+            await DebugUITestFixture.resetLiveActivitiesIfNeeded()
+            #endif
             await dataStore.open()
         }
     }
