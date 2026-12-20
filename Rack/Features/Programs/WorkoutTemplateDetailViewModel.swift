@@ -1,9 +1,8 @@
 import Foundation
 import SwiftData
 
-@Observable
-final class WorkoutTemplateDetailViewModel {
-    @ObservationIgnored private let commandRunner: PersistenceCommandRunner
+struct WorkoutTemplateDetailViewModel {
+    private let commandRunner: PersistenceCommandRunner
 
     init(commandRunner: PersistenceCommandRunner = PersistenceCommandRunner()) {
         self.commandRunner = commandRunner
@@ -51,11 +50,7 @@ final class WorkoutTemplateDetailViewModel {
             SiblingOrder.normalize(insertionWorkout.plannedExercisesList)
             let planned = PlannedExercise(
                 exercise: insertionExercise,
-                sets: 3,
-                reps: PlannedRepTargetDefaults.exactReps,
                 repTargetType: repTargetType,
-                repRangeLowerBound: PlannedRepTargetDefaults.rangeLowerBound,
-                repRangeUpperBound: PlannedRepTargetDefaults.rangeUpperBound,
                 orderIndex: insertionWorkout.plannedExercisesList.count
             )
             planned.workoutTemplate = insertionWorkout

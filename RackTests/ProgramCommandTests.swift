@@ -50,7 +50,7 @@ struct ProgramCommandTests {
         #expect(program.programDescription == "Heavy days")
         #expect(viewModel.createProgram(name: "\n\n", description: "", context: context).failure == .invalidInput)
 
-        let workout = try ProgramDetailViewModel(commandRunner: saves.runner)
+        let workout = try ProgramsViewModel(commandRunner: saves.runner)
             .addWorkout(named: "Push\n", to: program, context: context).get()
         #expect(workout.name == "Push")
         try WorkoutTemplateDetailViewModel(commandRunner: saves.runner)
@@ -153,16 +153,14 @@ struct ProgramCommandTests {
     @Test func failedActivationKeepsThePreviousActiveProgram() throws {
         let current = try Fixtures.savedProgram(in: context, name: "Current", isActive: true)
         let next = try Fixtures.savedProgram(in: context, name: "Next")
-        let listViewModel = ProgramsViewModel(commandRunner: saves.runner)
-        let detailViewModel = ProgramDetailViewModel(commandRunner: saves.runner)
+        let viewModel = ProgramsViewModel(commandRunner: saves.runner)
 
-        #expect(listViewModel.setActive(next, context: context).isRolledBackSaveFailure)
-        #expect(detailViewModel.setActive(next, context: context).isRolledBackSaveFailure)
+        #expect(viewModel.setActive(next, context: context).isRolledBackSaveFailure)
         #expect(current.isActive)
         #expect(!next.isActive)
 
         saves.isFailing = false
-        #expect(detailViewModel.setActive(next, context: context).failure == nil)
+        #expect(viewModel.setActive(next, context: context).failure == nil)
         #expect(!current.isActive)
         #expect(next.isActive)
         #expect(try TestStore.savedModels(Program.self, in: container).filter(\.isActive).map(\.name) == ["Next"])
@@ -186,7 +184,7 @@ struct ProgramCommandTests {
 
     @Test func failedWorkoutReorderRestoresThePersistedOrder() throws {
         let program = try Fixtures.savedProgram(in: context, workoutNames: ["Push", "Pull", "Legs"])
-        let viewModel = ProgramDetailViewModel(commandRunner: saves.runner)
+        let viewModel = ProgramsViewModel(commandRunner: saves.runner)
         let reversedIDs = program.sortedWorkouts.reversed().map(\.id)
 
         #expect(viewModel.reorderWorkouts(in: program, orderedIDs: reversedIDs, context: context).isRolledBackSaveFailure)
@@ -204,7 +202,7 @@ struct ProgramCommandTests {
 
     @Test func failedWorkoutAdditionAddsNothing() throws {
         let program = try Fixtures.savedProgram(in: context, workoutNames: ["Push"])
-        let viewModel = ProgramDetailViewModel(commandRunner: saves.runner)
+        let viewModel = ProgramsViewModel(commandRunner: saves.runner)
 
         #expect(viewModel.addWorkout(named: "Pull", to: program, context: context).isRolledBackSaveFailure)
         #expect(program.workoutsList.map(\.name) == ["Push"])

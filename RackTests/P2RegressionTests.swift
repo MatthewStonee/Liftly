@@ -441,7 +441,7 @@ struct P2RegressionTests {
         ordered[2].orderIndex = 20
         try context.save()
 
-        let model = ProgramDetailViewModel()
+        let model = ProgramsViewModel()
         let added = try model.addWorkout(named: "Four", to: program, context: context).get()
         #expect(program.sortedWorkouts.map(\.orderIndex) == [0, 1, 2, 3])
         #expect(added.orderIndex == 3)
@@ -461,7 +461,7 @@ struct P2RegressionTests {
         let program = try Fixtures.savedProgram(in: context, workoutNames: ["One", "Two"])
         let batch = coordinator()
         batch.request(program.sortedWorkouts[0])
-        let added = try ProgramDetailViewModel().addWorkout(named: "Three", to: program, context: context).get()
+        let added = try ProgramsViewModel().addWorkout(named: "Three", to: program, context: context).get()
         #expect(added.orderIndex == 2)
         batch.undo()
         #expect(program.sortedWorkouts.map(\.name) == ["One", "Two", "Three"])
@@ -495,7 +495,7 @@ struct P2RegressionTests {
             let diskContext = disk.mainContext
             let program = try Fixtures.savedProgram(in: diskContext, workoutNames: ["One", "Two", "Three"])
             let reversed = program.sortedWorkouts.reversed().map(\.id)
-            #expect(ProgramDetailViewModel().reorderWorkouts(in: program, orderedIDs: reversed, context: diskContext).failure == nil)
+            #expect(ProgramsViewModel().reorderWorkouts(in: program, orderedIDs: reversed, context: diskContext).failure == nil)
         }
 
         let reopened = try TestStore.makeOnDiskContainer(at: storeURL)
@@ -963,7 +963,9 @@ struct ExerciseHistoryViewModelTests {
         try other.save()
         // Load More can race ahead of the remote-change notification.
         model.loadMore(exerciseID: exercise.id, context: container.mainContext, excluding: [])
-        let expected = ProgressViewModel.historyNewestFirst(try TestStore.savedModels(LoggedSet.self, in: container))
+        let expected = try TestStore.savedModels(LoggedSet.self, in: container).sorted {
+            $0.completedAt == $1.completedAt ? $0.id.uuidString < $1.id.uuidString : $0.completedAt > $1.completedAt
+        }
         #expect(model.rows.map(\.id) == expected.map(\.id))
         #expect(model.rows.count == (inserting ? 56 : 54))
         #expect(!model.hasMore)
@@ -1032,6 +1034,13 @@ struct ExerciseHistoryViewModelTests {
         #expect(model.rows.map(\.id) == expected)
         #expect(Set(model.rows.map(\.id)).count == 125)
         #expect(Set(requests.cutoffs).count == 1)
+
+        let detail = ProgressViewModel()
+        detail.exerciseDetailAppeared(exercise, context: context)
+        detail.updateTimeRange(.allTime)
+        #expect(detail.exerciseMetrics.recentSets.map(\.id) == Array(expected.prefix(20)))
+        #expect(detail.quickLogPrefill(excluding: [])?.id == expected.first)
+        #expect(detail.quickLogPrefill(excluding: Set(expected.prefix(20)))?.id == expected[20])
     }
 
     @Test func rangeBoundaryAndRefreshKeepLoadedWindow() throws {

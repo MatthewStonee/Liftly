@@ -9,7 +9,7 @@ struct ProgramDetailView: View {
     var onDeleteProgram: (() -> Void)?
     @State private var showingAddWorkout = false
     @State private var showingEditProgram = false
-    @State private var viewModel = ProgramDetailViewModel()
+    private let viewModel = ProgramsViewModel()
     @State private var persistenceAlert: PersistenceAlert?
     @State private var showingPersistenceAlert = false
     @Environment(DeletionCoordinator.self) private var deletionCoordinator: DeletionCoordinator?
@@ -74,7 +74,7 @@ struct ProgramDetailView: View {
             }
         }
         .navigationTitle(program.name)
-        .titleDisplayMode(.inline)
+        .navigationBarTitleDisplayMode(.inline)
         // The overlay is modal, so the bar can't leave, edit, or delete the program under it.
         .navigationBarBackButtonHidden(showingAddWorkout)
         .appBackground()

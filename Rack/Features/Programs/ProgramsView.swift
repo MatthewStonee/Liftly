@@ -16,7 +16,7 @@ struct ProgramsView: View {
     var onWorkoutLinkHandled: () -> Void = {}
     @Environment(\.modelContext) private var context
     @Query(sort: \Program.createdAt, order: .reverse) private var programs: [Program]
-    @State private var viewModel = ProgramsViewModel()
+    private let viewModel = ProgramsViewModel()
     @State private var showingCreateProgram = false
     @State private var showingSettings = false
     @State private var path: [ProgramsRoute] = []
@@ -40,7 +40,7 @@ struct ProgramsView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .appBackground()
             .navigationTitle("Programs")
-            .titleDisplayMode(.large)
+            .navigationBarTitleDisplayMode(.large)
             .navigationDestination(for: ProgramsRoute.self) { route in
                 switch route {
                 case .program(let program):

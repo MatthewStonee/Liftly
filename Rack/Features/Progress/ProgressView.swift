@@ -54,7 +54,7 @@ struct ProgressTabView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .appBackground()
             .navigationTitle("Progress")
-            .titleDisplayMode(.large)
+            .navigationBarTitleDisplayMode(.large)
             .navigationDestination(for: ProgressRoute.self) { route in
                 switch route {
                 case .exercise(let exercise):
@@ -455,8 +455,7 @@ struct ExerciseProgressView: View {
                         ExerciseProgressChartCard(chartPoints: metrics.chartPoints, weightUnit: weightUnit)
                             .equatable()
                         setHistoryCard(
-                            recentSets: metrics.recentSets.filter { deletionCoordinator?.isPending($0) != true },
-                            isEmpty: !metrics.hasFilteredSets
+                            recentSets: metrics.recentSets.filter { deletionCoordinator?.isPending($0) != true }
                         )
                     } else {
                         NavigationLink("View All History", value: ProgressRoute.history(exercise))
@@ -470,7 +469,7 @@ struct ExerciseProgressView: View {
             .padding(.bottom, 32)
         }
         .navigationTitle(exercise.name)
-        .titleDisplayMode(.inline)
+        .navigationBarTitleDisplayMode(.inline)
         .appBackground()
         .safeAreaInset(edge: .bottom, alignment: .trailing) {
             Button {
@@ -570,7 +569,7 @@ struct ExerciseProgressView: View {
         }
     }
 
-    private func setHistoryCard(recentSets: [LoggedSet], isEmpty: Bool) -> some View {
+    private func setHistoryCard(recentSets: [LoggedSet]) -> some View {
         GlassCard(padding: 14) {
             VStack(alignment: .leading, spacing: 10) {
                 Text("Recent Sets")
@@ -578,7 +577,7 @@ struct ExerciseProgressView: View {
                     .foregroundStyle(.secondary)
 
                 Group {
-                if isEmpty || recentSets.isEmpty {
+                if recentSets.isEmpty {
                     Text("No sets logged in this period.")
                         .font(.subheadline)
                         .foregroundStyle(.tertiary)

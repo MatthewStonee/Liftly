@@ -176,25 +176,12 @@ private struct ProgramOverviewExerciseRow: View {
         planned.exercise?.name ?? "Exercise"
     }
 
-    private var visibleRepTarget: String {
-        switch planned.repTargetType {
-        case .exact:
-            let reps = planned.exactRepTarget
-            return "\(reps) \(reps == 1 ? "rep" : "reps")"
-        case .range:
-            let range = planned.repRange
-            return "\(range.lowerBound)–\(range.upperBound) reps"
-        case .failure:
-            return "failure"
-        }
-    }
-
     private var visiblePrescription: String {
         let repPrescription: String
         if planned.repTargetType == .failure {
-            repPrescription = "\(planned.setCountText) to \(visibleRepTarget)"
+            repPrescription = "\(planned.setCountText) to failure"
         } else {
-            repPrescription = "\(planned.setCountText) × \(visibleRepTarget)"
+            repPrescription = "\(planned.setCountText) × \(planned.formattedRepTarget)"
         }
 
         guard let weight = planned.targetWeight else {

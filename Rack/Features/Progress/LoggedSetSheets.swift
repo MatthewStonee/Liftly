@@ -205,7 +205,7 @@ private struct LoggedSetForm<PrimaryAction: View>: View {
             }
             .appBackground()
             .navigationTitle(title)
-            .titleDisplayMode(.inline)
+            .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Cancel", action: onCancel)

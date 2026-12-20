@@ -64,13 +64,12 @@ struct ExerciseProgressMetrics {
     var personalRecord: LoggedSet?
     var totalVolume: Double = 0
     var recentSets: [LoggedSet] = []
-    var hasFilteredSets = false
     var latestSet: LoggedSet?
 }
 
 @Observable
 final class ProgressViewModel {
-    /// Loads every set for an exercise, the input for its detail screen's metrics.
+    /// Loads sets oldest first, with descending IDs for equal dates (the reverse of History).
     typealias MetricsLoader = @MainActor (UUID, ModelContext) throws -> [LoggedSet]
     /// Loads stats for the planned exercises and all saved history off the main actor.
     typealias StatsLoader = @Sendable (_ exerciseIDs: [UUID], ModelContainer, _ now: Date) throws -> ProgressOverviewStats
@@ -231,26 +230,13 @@ final class ProgressViewModel {
         }
     }
 
-    func refreshExerciseMetrics(with sets: [LoggedSet]) {
-        metricsLoadFailed = false
-        let ordered = Self.historyNewestFirst(sets).reversed()
-        allSetsAscending = Array(ordered)
-        exerciseMetrics.personalRecord = personalRecord(for: allSetsAscending)
-        exerciseMetrics.latestSet = allSetsAscending.last
-        refreshRangeMetrics()
-    }
-
-    static func historyNewestFirst(_ sets: [LoggedSet]) -> [LoggedSet] {
-        sets.sorted {
-            $0.completedAt == $1.completedAt
-                ? $0.id.uuidString < $1.id.uuidString
-                : $0.completedAt > $1.completedAt
-        }
-    }
-
     func refreshExerciseMetrics(for exercise: Exercise, context: ModelContext, mayHaveDeletions: Bool = false) {
         do {
-            refreshExerciseMetrics(with: try metricsLoader(exercise.id, context))
+            allSetsAscending = try metricsLoader(exercise.id, context)
+            metricsLoadFailed = false
+            exerciseMetrics.personalRecord = personalRecord(for: allSetsAscending)
+            exerciseMetrics.latestSet = allSetsAscending.last
+            refreshRangeMetrics()
         } catch {
             // A committed deletion may have invalidated even a covered screen's
             // cached PR, latest set, chart input and recent rows.
@@ -268,7 +254,10 @@ final class ProgressViewModel {
             predicate: #Predicate<LoggedSet> { set in
                 set.exercise?.id == exerciseID
             },
-            sortBy: [SortDescriptor(\LoggedSet.completedAt)]
+            sortBy: [
+                SortDescriptor(\LoggedSet.completedAt),
+                SortDescriptor(\LoggedSet.id, order: .reverse)
+            ]
         )
         return try context.fetch(descriptor)
     }
@@ -466,7 +455,6 @@ final class ProgressViewModel {
         exerciseMetrics.chartPoints = chartPoints
         exerciseMetrics.totalVolume = totalVolume
         exerciseMetrics.recentSets = Array(filteredSets.suffix(20).reversed())
-        exerciseMetrics.hasFilteredSets = !filteredSets.isEmpty
     }
 
     private func filteredStartIndex(for range: TimeRange, now: Date) -> Int {

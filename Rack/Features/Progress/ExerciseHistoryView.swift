@@ -88,7 +88,7 @@ struct ExerciseHistoryView: View {
         }
         .scrollPosition(id: $viewModel.scrollAnchorID)
         .navigationTitle("History")
-        .titleDisplayMode(.inline)
+        .navigationBarTitleDisplayMode(.inline)
         .appBackground()
         .sheet(item: $setToEdit) { set in
             EditLoggedSetSheet(

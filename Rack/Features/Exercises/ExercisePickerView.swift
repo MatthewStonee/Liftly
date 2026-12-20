@@ -40,7 +40,7 @@ struct ExercisePickerView: View {
                 PerformanceSignposts.event("Exercise picker appeared")
             }
             .navigationTitle("Choose Exercise")
-            .titleDisplayMode(.inline)
+            .navigationBarTitleDisplayMode(.inline)
             .searchable(text: $searchText, prompt: "Search exercises")
             .task(id: searchText) {
                 // Each keystroke cancels the previous wait, so the query only changes
@@ -253,7 +253,7 @@ struct CreateExerciseView: View {
 
     let existingExercise: Exercise?
 
-    @State private var viewModel = CreateExerciseViewModel()
+    private let viewModel = CreateExerciseViewModel()
     @State private var name: String
     @State private var muscleGroup: MuscleGroup
     @State private var equipment: Equipment
@@ -327,7 +327,7 @@ struct CreateExerciseView: View {
             .scrollContentBackground(.hidden)
             .appBackground()
             .navigationTitle(isEditing ? "Edit Exercise" : "New Exercise")
-            .titleDisplayMode(.inline)
+            .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Cancel") { dismiss() }.foregroundStyle(.secondary)

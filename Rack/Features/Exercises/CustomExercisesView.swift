@@ -39,7 +39,7 @@ struct CustomExercisesView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .appBackground()
         .navigationTitle("My Exercises")
-        .titleDisplayMode(.inline)
+        .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
                 Button {

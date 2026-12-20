@@ -9,7 +9,7 @@ struct WorkoutTemplateDetailView: View {
     @AppStorage("plannedRepTargetDefault") private var plannedRepTargetDefault: PlannedRepTargetType = .exact
     @State private var showingExercisePicker = false
     @State private var showingRenameSheet = false
-    @State private var viewModel = WorkoutTemplateDetailViewModel()
+    private let viewModel = WorkoutTemplateDetailViewModel()
     @State private var persistenceAlert: PersistenceAlert?
     @State private var showingPersistenceAlert = false
     @Environment(DeletionCoordinator.self) private var deletionCoordinator: DeletionCoordinator?
@@ -52,7 +52,7 @@ struct WorkoutTemplateDetailView: View {
             .padding(.bottom, 32)
         }
         .navigationTitle(workout.name)
-        .titleDisplayMode(.large)
+        .navigationBarTitleDisplayMode(.large)
         .appBackground()
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
@@ -207,7 +207,7 @@ struct RenameWorkoutDaySheet: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.modelContext) private var context
     let workout: WorkoutTemplate
-    @State private var viewModel = WorkoutTemplateDetailViewModel()
+    private let viewModel = WorkoutTemplateDetailViewModel()
     @State private var name: String
     @State private var saveAlert: PersistenceAlert?
     @State private var showingSaveAlert = false
@@ -251,7 +251,7 @@ struct RenameWorkoutDaySheet: View {
             .padding(20)
             .appBackground()
             .navigationTitle("Rename Workout Day")
-            .titleDisplayMode(.inline)
+            .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Cancel") { dismiss() }
@@ -282,7 +282,7 @@ struct EditPlannedExerciseView: View {
     @Environment(\.modelContext) private var context
     let planned: PlannedExercise
 
-    @State private var viewModel = WorkoutTemplateDetailViewModel()
+    private let viewModel = WorkoutTemplateDetailViewModel()
     @State private var sets: Int
     @State private var repTargetType: PlannedRepTargetType
     @State private var exactReps: Int
@@ -381,7 +381,7 @@ struct EditPlannedExerciseView: View {
             }
             .appBackground()
             .navigationTitle("Edit Exercise")
-            .titleDisplayMode(.inline)
+            .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Cancel") { dismiss() }.foregroundStyle(.secondary)

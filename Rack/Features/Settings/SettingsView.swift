@@ -92,7 +92,7 @@ struct SettingsView: View {
             }
             .appBackground()
             .navigationTitle("Settings")
-            .titleDisplayMode(.inline)
+            .navigationBarTitleDisplayMode(.inline)
             .navigationDestination(for: SettingsRoute.self) { route in
                 switch route {
                 case .customExercises:

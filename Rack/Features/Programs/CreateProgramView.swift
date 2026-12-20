@@ -7,7 +7,7 @@ struct CreateProgramView: View {
 
     let existingProgram: Program?
 
-    @State private var viewModel = ProgramsViewModel()
+    private let viewModel = ProgramsViewModel()
     @State private var name: String
     @State private var description: String
     @State private var saveAlert: PersistenceAlert?
@@ -65,7 +65,7 @@ struct CreateProgramView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .appBackground()
             .navigationTitle(isEditing ? "Edit Program" : "New Program")
-            .titleDisplayMode(.inline)
+            .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Cancel") { dismiss() }

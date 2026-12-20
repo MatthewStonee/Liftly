@@ -50,7 +50,6 @@ private struct LoadedAppView: View {
 
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.accessibilityVoiceOverEnabled) private var isVoiceOverEnabled
-    @State private var alertCenter: PersistenceAlertCenter
     @State private var deletionCoordinator: DeletionCoordinator
     @State private var showingSyncNotice: Bool
     @State private var repairs: PersonalRecordBackfillActor?
@@ -61,8 +60,6 @@ private struct LoadedAppView: View {
         self.isCloudSyncUnavailable = isCloudSyncUnavailable
         self.workoutLink = workoutLink
         self.onWorkoutLinkHandled = onWorkoutLinkHandled
-        let center = PersistenceAlertCenter()
-        _alertCenter = State(initialValue: center)
         #if DEBUG
         let undoInterval = DebugUITestFixture.undoInterval
         #else
@@ -71,7 +68,7 @@ private struct LoadedAppView: View {
         baseUndoInterval = undoInterval
         _deletionCoordinator = State(initialValue: DeletionCoordinator(
             context: container.mainContext,
-            alertCenter: center,
+            alertCenter: PersistenceAlertCenter(),
             undoInterval: undoInterval
         ))
         _showingSyncNotice = State(initialValue: isCloudSyncUnavailable)
@@ -80,7 +77,6 @@ private struct LoadedAppView: View {
     var body: some View {
         ContentView(workoutLink: workoutLink, onWorkoutLinkHandled: onWorkoutLinkHandled)
             .modelContainer(container)
-            .environment(alertCenter)
             .environment(deletionCoordinator)
             .environment(activityCoordinator)
             // Settings keeps saying so after the notice below hides.
